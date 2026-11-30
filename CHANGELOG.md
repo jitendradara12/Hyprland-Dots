@@ -1,8 +1,203 @@
 # Changelog — KoolDots
 
-## v2.3.29
+## v3.0.0
 
 ## Fixed:
+
+- Control Center Home shows the installed distribution's logo
+  - The header always drew the Arch mark whatever distro was running
+  - `KoolSettingsEngine.py` now reports `distro_id` and a Nerd Font glyph
+  - Arch, Debian, Ubuntu, Fedora, openSUSE and NixOS map to their own logo
+  - Derivatives use their base logo; anything unknown falls back to Tux
+  - Glyphs come from the Nerd Font linux range (U+F300-U+F31B)
+  - The bundled JetBrainsMono Nerd Font covers every glyph used
+
+- Control Center Settings shows every option and actually saves changes
+  - The page showed a handful of hardcoded values that never read from disk
+  - Apply only printed a status line; nothing was written or reloaded
+  - It now lists the shipped defaults from `lua/` merged with your overrides
+  - Every option is grouped, searchable, and tagged `modified` when changed
+  - Reset (↺) restores the shipped default for one setting
+  - Apply writes changed values to a managed block in the target file
+  - The block is validated with `luac`, backed up, then Hyprland reloads
+  - Deleting the managed block returns that file to the shipped defaults
+  - Startup edits now persist to `user_startup.lua` instead of being lost
+  - Monitors lists the connected outputs with resolution, refresh and scale
+  - Toggles shows the current clock format and game mode state
+  - Window rules and user keybinds can now be deleted with confirmation
+  - New `KoolSettingsEngine.py` parses the Lua config with `python3` only
+
+- Waybar styles no longer carry unsupported percentage font sizes
+  - Modern Waybar builds ignore percentage values on root and module rules
+  - Removed unsupported `font-size: <percentage>` rules across 50 stylesheets
+  - Bar dimensions now depend cleanly on module and window pixel declarations
+
+- `copy.sh` preserves custom Waybar configurations and styles on updates
+  - Waybar upgrades previously wiped `~/.config/hypr/waybar` and restored files
+  - User-added configs, styles or custom modules could be lost or overwritten
+  - `copy_waybar` now merges configurations using `rsync` without deletion
+  - Custom files in `configs/`, `style/`, `styles/` and `UserModules` are kept
+  - Legacy path references are repaired in place without destructive restores
+
+- The keybinds panel no longer takes over the screen
+  - Its card is capped at 1100x720, down from 1426x989
+  - The second column and a dozen rows still fit before a scroll
+
+- The blueman-applet and nm-applet tray icons are no longer started
+  - `custom/qs-network` already covers Wi-Fi, ethernet and bluetooth
+  - `enable_blueman()` no longer uncomments the shipped entry at install
+  - `patches/93-network-applets-off.sh` comments a live entry on old installs
+  - It stops a running applet too, so the icon goes without a relogin
+
+- AGS overview transitions name their properties instead of `all`
+  - `style.css` had four bare `<duration> cubic-bezier()` transitions
+  - A missing property means `all`, so size and border were animated too
+  - The search box names `min-width`, so it still grows smoothly
+  - Task windows animate `background-color` and `opacity`
+  - The unused radial helpers are now restricted to `opacity`
+
+- Waybar workspace buttons animate only paint, never size
+  - `transition: all` also animated `padding` and `border`, forcing relayout
+  - The 47 themes that animate buttons now name `background-color` and `color`
+  - Timing and easing are unchanged in every theme
+  - Active and urgent labels fade instead of snapping from cyan to black
+  - `color` is paint-only, so the no-relayout guarantee still holds
+  - Aims at the freeze and GTK drawing failures in Waybar issue 4998
+  - PR: [#175](https://github.com/LinuxBeginnings/Hyprland-Dots/pull/175)
+
+- The clipboard manager says so when the history is empty
+  - rofi was handed no entries, so it exited without opening a window
+  - The shortcut looked broken instead of reporting an empty history
+  - `ClipManager.sh` now notifies `Clipboard history is empty`
+  - Wiping the last entry ends in the same notification
+
+- `ALT + DEL` wipes history again on rofi `libxkbcommon` 1.8 builds
+  - Those builds report `Meta` with `Alt`, so `Alt-Delete` never matched
+  - The key was typed into the search box as if no binding existed
+  - `Meta` is not a rofi modifier token, so naming it failed to parse
+  - `Alt-Meta-Delete` made rofi reject `kb-custom-2` with a startup error
+  - Wipe is `Alt+Delete,Control+Shift+Delete`, which both builds parse
+  - `CTRL + DEL` was unaffected and still deletes a single entry
+  - `tests/test-clipmanager-keybinds.sh` guards both bindings and exit codes
+
+- `hyprshot.sh` finishes the clipboard copy before it exits
+  - The grab ran in the background while the script exited after one second
+  - A process group reaped on exit could leave the image saved but uncopied
+  - It now waits for `grim` and `wl-copy`, and no longer spins on `pgrep`
+
+- `hyprshot.sh` reports a failed `wl-copy` instead of swallowing it
+  - The image is written before the copy, so a saved file looked like success
+  - The notification now says the copy failed, and stderr carries the status
+
+- Clipboard history stores images and screenshots again
+  - `SUPER + ALT + V` listed text only, while a screenshot still pasted fine
+  - `wl-paste` in `ClipboardWatcher.sh` inherited the startup `.log` as stdout
+  - With no `--type`, it infers one from that name, so only text types matched
+  - Image-only offers were skipped silently, leaving cliphist with text alone
+  - It now writes to `/dev/null`; diagnostics still reach the startup log
+  - `tests/test-clipboard-watcher.sh` guards that redirect from being dropped
+  - Issue: [#174](https://github.com/LinuxBeginnings/Hyprland-Dots/issues/174)
+
+- Screenshots are copied as `image/png` explicitly
+  - `ScreenShot.sh` and `screenshot-region.lua` relied on `wl-copy` sniffing
+  - `grim` output is always PNG, so all seven `wl-copy` calls now name the type
+
+- `ToggleOpacity.sh` starts at 100% opacity and steps down to minimum
+  - Toggling previously decreased opacity to 85% with 100% at the end
+  - First toggle now sets full 100% opacity on the active window
+  - Subsequent toggles step opacity down by `STEP` to `MIN_OPACITY`
+  - Reaching minimum wraps back to 100% to repeat the cycle
+  - Cycle now dynamically respects configured `STEP` and `MIN_OPACITY`
+
+- `nwg-displays` arrangement import no longer fails on v0.5.0+
+  - `nwg-displays` v0.5.0 unconditionally appends `,vrr,0` to monitor lines
+  - `ds_from_nwg_conf` treated that as an unsupported extra setting
+  - The arrangement import was refused and monitors reset to default state
+  - Disabled VRR (`vrr,0`) is now ignored as it matches the default state
+  - Active extras like `mirror`, `bitdepth` and `vrr,1` are still refused
+  - Distros with older versions of `nwg-displays` remain fully supported
+  - Issue: [#170](https://github.com/LinuxBeginnings/Hyprland-Dots/issues/170)
+
+- Dotfiles upgrade detects unrecognized distros correctly on Arch hosts
+  - `kdu_distro_detect` fell back to host package managers on `unknown`
+  - On an Arch host, testing non-Arch fixtures like Alpine matched `pacman`
+  - Probing now only runs when checking `/etc/os-release` without overrides
+  - An unrecognized distro fixture now keeps its check-only notice
+
+- `SUPER + ALT + C` opens the Qalculate! window instead of a rofi prompt
+  - The bind ran `RofiCalc.sh`, a rofi dmenu backed by the `qalc` CLI
+  - It now launches `qalculate-gtk` directly, and `docs/Keybinds.md` says so
+  - `lua/window_rules.lua` floats and centers its window at 55% x 45% of the
+    monitor, matching both classes the app has reported (`qalculate` and
+    `qalculate-gtk`); the old rules matched only the latter
+  - `UserScripts/RofiCalc.sh` and its `rofi/config-calc.rasi` theme are removed
+    because that bind was their only consumer
+
+- A `Text Editor` choice in Quick Settings is no longer overridden
+  - A `visual` of `nvim` or another TUI editor replaced it, shadowing `edit`
+  - An inherited `$VISUAL` did the same, even with no `visual` configured
+  - `visual` now wins only when it is a GUI editor set in the config file
+  - `EDITOR` and `VISUAL` are exported from `edit`, so the CLI uses it too
+
+- Per-window keyboard layout no longer resets unpredictably
+  - `Tak0-Per-Window-Switch.sh` could start duplicate `--listener` processes
+  - The `pgrep` check raced when two binds fired close together
+  - The listener now takes an `flock` and exits if one already runs
+  - Issue: [#168](https://github.com/LinuxBeginnings/Hyprland-Dots/issues/168)
+
+- `quirks:skip_non_kms_dmabuf_formats` no longer errors on Hyprland 0.56
+  - It is a 0.57 option, and `lua/settings.lua` wrote it on every build
+  - Now written only when the running build answers for the option
+
+- The network panel closes when you click outside it
+  - The card was the whole window, so there was no outside to click
+  - The window now fills the monitor while the panel is open
+  - That surface is the dismissal target; the card swallows its own clicks
+  - It collapses to a single pixel while closed, so the desktop stays clickable
+  - No dim, unlike the keybinds frame: this is a drop-down, not a modal
+  - `WlrLayershell.namespace` is set, so `hyprctl layers` names the surface
+
+- The network panel no longer opens itself
+  - `Panel.qml` started with `shown: true`
+  - Any shell (re)start showed it, including a config reload after `copy.sh`
+  - It starts hidden now, like the keybinds and wallpaper applets
+  - `QsNetworkPanel.sh` starts the shell and then opens the panel
+
+- The Waybar network module stops probing containers and Tailscale every second
+  - `status` built the whole snapshot, `docker stats` and all
+  - The module draws only the device, Wi-Fi and Bluetooth records
+  - Those probes can take longer than the second between the calls
+  - `status` uses `snapshot_status` now, the subset it actually renders
+  - `launch_panel` polls the new `ready` IPC call instead of `isOpen`
+
+- Waybar no longer disappears after `copy.sh`
+  - The copy replaces the config, style and modules a running bar watches
+  - Waybar has no way to reload from a file that is gone, so it exits
+  - `copy_phase2` moves the whole `hypr` tree aside for the fresh copy
+  - A distro that runs the bar through `waybar.service` also saw it stopped
+  - Nothing in `copy.sh` ever started the bar again
+  - A bar that was running before the copy is now restarted at the end
+  - The restart goes through `WaybarStartup.sh`, so exactly one bar returns
+  - Reported on Fedora, Arch, Debian and Ubuntu
+
+- `movetoworkspace +1` no longer moves the window to workspace 1
+  - Lua reads `"+1"` as the number `1`, so the relative move was lost
+  - Hyprland turns a Lua number back into `"1"`, an absolute workspace
+  - A signed value now stays a string, which Hyprland parses as relative
+  - Fixed in `system_keybinds.lua`, the helper and the migration template
+  - `SUPER SHIFT + ]`, `SUPER CTRL + ]` and user binds using `+1` work again
+  - Thanks to @andreineustroev for the report and the original fix
+  - PR: [#165](https://github.com/LinuxBeginnings/Hyprland-Dots/pull/165)
+
+- `user_startup.lua` is no longer broken by an installer autostart entry
+  - `enable_ags()`, `enable_asusctl()`, `enable_blueman()` matched the table
+  - That `sed` address was unanchored, so it matched the COMMENTED opener
+  - Every template before v2.3.28 ships the startup block commented out
+  - The entry then landed outside any table, which is not valid Lua
+  - The file stopped parsing, so none of its startup commands ran
+  - `user_overrides.lua` reports that as one `[WARN]`, and nothing else
+  - `lib_apps.sh` anchors the address and falls back to a live `exec_once()`
+  - `patches/91-user-startup-orphan-entry.sh` repairs the files already broken
 
 - The 24H answer at install now reaches every Waybar clock
   - The install prompt applied 12H only, so the 24H answer changed nothing
@@ -98,6 +293,17 @@
   - It also survived `SIGTERM`, leaving a loop that kept rewriting
   - Restore reads the 0.57 `gradient data:` line and adds the `0x` prefix
   - That line prints bare hex, which the colour parser rejected
+- The Rainbow Borders mode survives a config reload
+  - A reload re-runs the config, which never sets `general:col.active_border`
+  - `lua/decorations.lua` is a template and is deliberately not loaded
+  - So every reload put the border back to the default `ffffffff 0deg`
+  - Only `WallustSwww.sh` re-applied a mode, and only on a wallpaper change
+  - `RainbowBordersReloadWatch.sh` subscribes to the Hyprland event socket
+  - On `configreloaded` it runs `RainbowBordersStartup.sh`
+  - That is the one implementation every other caller already used
+  - A reload burst is settled first, so one reload re-applies the mode once
+  - Started unconditionally from `lua/startup.lua`; it costs one idle `socat`
+  - The socket path is re-resolved on reconnect, so a Hyprland restart is followed
 - The config is no longer reloaded every ~2 seconds
   - `DisplayProfile.sh` rewrites `UserConfigs/monitors.lua` on every apply
   - The `configreloaded` that follows made `MonitorWatcher.sh` re-apply
@@ -160,8 +366,220 @@
   - `GhosttyThemeGuard.sh` had the same filter and is fixed too
   - A theme commented twice no longer produces two identical rows
 
+- The network widget lists every wired interface with all of its addresses
+  - Only the first `IP4.ADDRESS` from `nmcli device show` reached the panel
+  - Aliased and secondary IPv4 addresses and global IPv6 were dropped
+  - A second wired NIC appeared with an empty info block
+  - `QsNetworkPanel.sh` now reads `ADDR` records from `ip -o addr`
+  - `Backend.qml` attaches them to the device, so aliases list under `Address`
+  - Link-local `fe80::` addresses are left out
+- The network panel drops down under the Waybar module again
+  - It was pinned to the top-right corner with a fixed right margin
+  - Layer shell exposes no module geometry, so the pointer is the anchor
+  - The panel centres on the pointer whenever that is on a screen edge
+  - A keybind opened with the pointer elsewhere keeps the default corner
+  - It is 620px wide, so the six tabs no longer wrap onto a second line
+
+- The Ethernet tab lists a NIC that NetworkManager leaves unmanaged
+  - Some VM images hand the NIC to `/etc/network/interfaces` instead
+  - NetworkManager then reports the device `unmanaged` and the tab stayed empty
+  - `QsNetworkPanel.sh` marks every device `managed`; `Backend.qml` carries it
+  - An unmanaged device is listed read-only, with no Connect or Disconnect
+  - It still gets its info block, with the address the kernel reports
+  - `connected (externally)` counts as connected now, not as unmanaged
+  - The script and `Backend.qml` both read the state that way
+
+- The network widget keeps working without `nmcli`
+  - `nmcli` missing, or a snapshot that lists no devices at all, blanked the tab
+  - The wired list then comes from `ip` and `/sys/class/net` instead
+  - Each NIC keeps its addresses, gateway and MAC, read-only
+  - The footer says why, in the error colour, from an `ERR` snapshot record
+  - The Waybar tooltip carries the same line
+  - One `notify-send` per session names the missing NetworkManager
+  - Its marker is only written when `notify-send` exists, so it repeats otherwise
+  - DNS falls back to `resolvectl` when `resolv.conf` lists 127.0.0.53/54 or nothing
+    - systemd-resolved leaves only its stub there, so the real servers are asked
+    - The `resolvectl` answer replaces the list whenever it has one
+  - The README covers the fallback, the unmanaged case and a NIC migration recipe
+
+- The Docker tab's switch showed off while the daemon was running
+  - That switch was the `Stopped` filter, which hid stopped containers
+  - The tab reads the daemon with `docker info`; the switch starts/stops it
+  - The stopped-container filter moved beside `Containers`, as `Show stopped`
+  - Podman behaves the same way through `podman info`
+
+- The panel footer showed a Bluetooth note with another tab open
+  - `NOTE` now carries the tab it belongs to
+  - The footer only shows a tagged note while that tab is the open one
+
+- The container log viewer opened behind the network panel
+  - The panel is an overlay surface, so it covered the window it launched
+  - It closes first now, and the window floats centred under its own class
+
 ## Added:
 
+- Phase 2 Waybar visual layout arranger and module editor in Control Center
+  - Visual 3-column arranger for Start (left), Center, and End (right) modules
+  - Real-time layout preview bar reflecting module positions and ordering
+  - Reorder modules with move up/down and cross-column migration buttons
+  - Direct editor button on each module opens definition in default editor
+  - Displays current active config filename with `Current cfg: <name>`
+  - Auto-clones system presets to `[Custom-#]-<name>` to protect defaults
+  - Automatically increments clone number when cloning existing custom files
+  - Pre-flight JSONC syntax validation and instant Waybar restart on apply
+  - Searchable Add Module modal covering 48+ core and custom Waybar modules
+
+- Option to edit focused UserConfigs file in default editor from Control Center
+  - Adds direct editor launcher for active configuration files
+  - Supports both GUI and terminal-based editors via `LaunchTerminal.sh`
+  - Action button in bottom bar dynamically targets whichever file is in focus
+  - Clickable file badge in contextual help drawers opens file in editor
+- KoolDots Control Center native Quickshell GUI settings application
+  - `KoolControlCenter.sh` launches unified GUI on `SUPER + SHIFT + E`
+  - Legacy quick settings sits on `SUPER + ALT + E`; emoji menu on `SUPER + CTRL + E`
+  - Horizontal tabs: Home, Keybinds, Settings, Rules, Startup, Toggles, Monitors
+  - Pre-flight syntax validation and duplicate check via `KoolSettingsEngine.sh`
+  - Automated timestamped backups in `backups/` and one-click revert
+  - In-app diagnostic error modal with `Copy Error for AI` button
+  - Centralized `HelpService.qml` with page summaries and section help drawers
+  - `docs/KoolDots-Control-Center.md` documents architecture and next steps
+  - `tests/test-control-center-engine.sh` validates engine and error logging
+
+- Global Waybar font family and font size modifier with Quickshell applet
+  - `WaybarFont.sh` modifies font-family and font-size across all 52 styles
+  - Reads and writes `WAYBAR_FONT` and `WAYBAR_FONT_SIZE` in `user_env.lua`
+  - `quickshell/waybar-font` provides floating centered GUI at 45% screen
+  - Real-time searchable font list, size presets, live preview and restore
+  - Apply restarts Waybar while keeping window open for visual verification
+  - `patches/45-waybar-font.sh` preserves overrides across `copy.sh` updates
+  - Added to Quick Settings menu under `Waybar Font & Scaling Settings`
+  - `tests/test-waybar-font.sh` validates engine, overrides, and update patch
+
+- The layout tracker can run as a user service, enabled from `copy.sh`
+  - `copy.sh` asks once on install, and `--layout-tracker` answers yes
+  - `config/systemd/user/tak0-layout-tracker.service` is copied with the rest
+  - Upgrades and express upgrades leave the service as it is
+  - Without it the tracker still starts on the first per-window toggle
+  - Adapted from [tak0-layout](https://github.com/tak0dan/QoL-Script-For-Hyprland-By-Tak00/tree/main/layout-tracker)
+  - PR: [#172](https://github.com/LinuxBeginnings/Hyprland-Dots/pull/172)
+
+- Per-window keyboard layout learns which layout each app uses
+  - `Tak0-Layout-Tracker.py` counts focus time per layout, per app
+  - A new window opens in that app's most used layout
+  - Counts fade with a 14-day half-life, so recent habits count most
+  - Layouts removed from `kb_layout` keep their history
+  - The data file is compacted on every write and stays small
+  - `Tak0-Per-Window-Switch.sh` starts it on the first toggle
+  - Without `python3` the previous listener is used as before
+  - Adapted from [tak0-layout](https://github.com/tak0dan/QoL-Script-For-Hyprland-By-Tak00/tree/main/layout-tracker)
+  - PR: [#171](https://github.com/LinuxBeginnings/Hyprland-Dots/pull/171)
+
+- Network widget Docker and Podman tabs list each container's state and actions
+  - Every container shows its state, then start/stop, restart and logs buttons
+  - The terminal button opens `bash` in the container, `sh` where it has none
+  - Logs are captured to a file and opened in `lnav`, so they can be searched
+  - Otherwise `$EDITOR`, then `emacs`, `hx`, `nano`, `more`
+  - Shift-click the logs button to follow the stream live through `lnav`
+  - Ctrl-click copies the captured log file's path
+  - Hovering the button shows that path in the panel footer
+  - `Restart N` and `Stop N` beside `Containers` act on the running ones
+  - The `Containers` heading says `3 of 5` when the list scrolls
+  - A gear beside `Show stopped` opens an editable viewer field
+  - The field shows the editor `$EDITOR` names, not the `$EDITOR` keyword
+  - Long container lists page with `‹ Prev` / `Next ›` under the list
+  - A missing `$EDITOR` reports `viewer app not found` in a notification
+  - Restart and terminal are dimmed while the container is not running
+- Tailscale host SSH management, testing and config sync in network widget
+  - Connect button left of status launches SSH session in configured terminal
+  - Connect button is disabled and dimmed when the peer host is offline
+  - Settings icon opens host modal to edit hostname, IP, port, user and auth
+  - Detects installed local terminals and validates custom terminal commands
+  - Dropdown selector for SSH private keys in `~/.ssh` with path verification
+  - Test connection button verifies network reachability and SSH authentication
+  - Failed connection tests and launches record to log and notify via desktop
+  - Export config, import config and view logs buttons added to Tailscale tab
+  - Log viewer modal supports Text and structured JSON format with save to disk
+  - Host profiles persist across updates in `UserConfigs/tailscale-hosts.json`
+  - Tailscale toggle elevates with `pkexec` and sets operator for desktop use
+  - Captures Tailscale web authentication URLs and opens default browser
+
+- `ttt` recognized as a TUI editor in Quick Settings and User Defaults
+  - `Kool_Quick_Settings.sh` adds `ttt` to `is_tui_editor()`
+  - `RofiUserDefaults.sh` lists `ttt` in the `Text Editor` candidates
+  - Issue: [#169](https://github.com/LinuxBeginnings/Hyprland-Dots/issues/169)
+
+- Quickshell weather applet and Waybar `custom/qs-weather` module
+  - `quickshell/weather` displays conditions, hourly and 7-day forecast
+  - Sized at 40% of screen width, centered with Wallust color palette
+  - Interactive settings panel with Celsius, Fahrenheit and dual C/F display
+  - Auto-location via IP and forward geocoding search for cities or coordinates
+  - Multi-location side-by-side tabs with single auto-location enforcement
+  - `scripts/QsWeather.sh` provides Waybar status, caching and Quickshell IPC
+  - Open-Meteo primary API with automatic wttr.in fallback
+  - Waybar configs swap `custom/weather2` for `custom/qs-weather`
+  - All 52 bundled Waybar styles include `#custom-qs-weather` styling
+  - `copy.sh` syncs `quickshell/weather` during installs and upgrades
+  - `test-qs-weather.sh` covers status, unit modes, search and multi-location
+
+- `SUPER ALT SHIFT + O` cycles the Hyprland 0.57 blur variants
+  - `ChangeBlur.sh --variant-next` steps through the eleven variants
+  - `--variant <name>` picks one directly, alone it reports the current one
+  - Like the strength cycle it changes the session, not the config file
+  - It refuses to write on a build without `decoration:blur:variant`
+- `patches/92-blur-variant-block.sh` gives old installs the 0.57 blocks
+  - `UserConfigs` is preserved, so the shipped blocks never arrived there
+  - It appends a gated blur-variant block and the wobble table
+  - A file that already configures either one is left alone
+- Blur variants can be chosen from `UserConfigs/user_decorations.lua`
+  - Hyprland 0.57 added `decoration:blur:variant` and a table per variant
+  - The names and each table's defaults sit in a comment next to the setting
+  - `kawase` is set, so the look is unchanged until another name is picked
+  - The block is written only when `hl.get_config` answers for the option
+  - 0.56 has no such option, and writing it is a config error on every reload
+  - `decoration:wobble` is gated by the same test, for the same reason
+
+- A search bar floats under the wallpaper carousel's deck
+  - Wider than a card, so a long file name stays readable
+  - Typing filters the deck in place and it re-centres on the current one
+  - The arrows and `Home`/`End` move the caret, so the deck steps with `Tab`
+  - The wheel and a click still step it; `Enter` applies the centred card
+  - `Escape` clears the filter first, a second press closes the deck
+  - It writes the same `wallpapers.query` the IPC filter already used
+  - So `QsWallpaper.sh open --query TEXT` opens the bar already filled
+  - `Q` no longer closes the deck: it is a printable key, so it filters
+  - `test-qs-wallpaper.sh` covers the bar and the filter
+
+- A Quickshell wallpaper carousel on `SUPER W`
+  - A frameless deck of portrait previews, tallest in the middle
+  - The cards fan over the wallpaper; nothing is drawn behind them
+  - `←` `→` or the wheel step, `Enter` applies, `Esc` or empty space closes
+  - It opens centred on the wallpaper that is on screen
+  - `QsWallpaper.sh open --query TEXT` opens it already filtered
+  - Quick Settings has a `Wallpaper Carousel` entry for the same deck
+  - Symlinked wallpapers and a capitalised `Wallpapers/` folder both work
+  - Adapted from the ML4W `WallpaperApp` carousel, GPL-3.0
+  - It reads this project's Wallust palette, not ML4W's `qs.CustomTheme`
+  - `QsWallpaper.sh` lists and applies through the existing wallpaper scripts
+  - `SUPER W` still opens the rofi menu where Quickshell is not installed
+  - Videos, GIFs and the effects stay with `WallpaperSelect.sh`
+  - `test-qs-wallpaper.sh` covers the listing, the apply and both menus
+
+- Tailscale, Docker and Podman tabs in the Quickshell network widget
+  - A tab exists only when the tool is installed or one of its links is present
+  - `LINK` and `FEATURE` records come from `ip -o link`, so no daemon is needed
+  - `tailscale0` reads its state from IFF_UP; its operstate reports `unknown`
+  - Tailscale: up/down switch, `TS-STATE`, exit node picker and peers
+  - Peers are `TSPEER` records with IP, OS, online state and this-device mark
+  - Exit nodes are `TS-EXIT`; "Suggest" runs `tailscale exit-node suggest`
+  - The prose output is matched against known exit node names and IPs
+  - Docker and Podman: bridge links with addresses, then the containers
+  - `BOX`/`BOXSTAT` give name, status, runtime, CPU and memory
+  - Clicking a container stops it, or starts it when stopped ones are shown
+  - A "Stopped" switch lists them; running containers is the default
+  - New: `quickshell/network-widget/VirtualNetTab.qml`
+  - New subcommands: `container docker|podman start|stop|restart NAME`,
+    `tailscale up|down|exit-node NAME|none` and `tailscale suggest`
+  - Exit node suggestions need `jq`; their section stays hidden without it
 - `docs/KoolDots-UserGuide.md` and spanish translation `docs/KoolDots-UserGuide.es.md`
 - Quickshell keybind panel: a searchable frame of key caps, grouped by function
   - Lists what the compositor has bound, not what the config text says
@@ -257,8 +675,48 @@
   - Both `colors-waybar.css` and `qml_color.json` are watched for changes
   - New: `quickshell/network-widget/` and `QsNetworkPanel.sh`
   - Enabled on the `TOP-Default` and `TOP-Default-Laptop` bars
+- `config/hypr/scripts/KeybindProbe.sh` and `docs/HOWTO-Keyboard-Mappings.md`
+  - A bind is written against a keysym, and the Fn row legends often lie
+  - A keysym nothing emits registers a bind that is listed and never fires
+  - The script asks the compositor instead of the key legend
+  - Its probe is loaded with `hyprctl eval` and claims a net of candidate keysyms
+  - Each one logs the keysym Hyprland actually received
+  - Every chord it claims is unbound first, so a keypress only logs
+  - The probe lives in the running compositor and `hyprctl reload` discards it
+  - Needs a Hyprland 0.57+ session: no root, no `wev`, no packages
+  - `--check-deps` prints what is missing and how to install it
+  - The HOWTO covers why guessing fails, which file to edit and the bind form
+- `docs/Plan-Adding-SilentSDDM.md`, a design doc for a SilentSDDM integration
+  - Design only: `copy.sh` and the config do not implement it yet
+- The user guide documents the network / Bluetooth panel
+  - Section 8 covers the tabs, the click behaviour and the two degraded cases
+  - `docs/KoolDots-UserGuide.es.md` carries the same section
 
 ## Updated:
+
+- Trimmed `fastfetch` logos to one per distro with just distro name
+- Quickshell wallpaper app - increased hight and width
+- The minimum supported Hyprland is now 0.56
+  - `copy.sh` used 0.55 as the floor for the Lua config
+  - 0.56 is the oldest build the dots are kept working on
+  - The Debian/Ubuntu warning and the surrounding comments say 0.56
+  - `MIN_LUA_HYPRLAND_VERSION` is `0.56`, so 0.55 gets the too-low warning
+  - Hyprlang (`.conf`) is no longer supported, and every message says so
+  - An existing `.conf` config is migrated to LUA (`.lua`) on upgrade
+  - The old files are archived under `LegacyConfigs/`, not loaded
+
+- The wallpaper carousel previews are 15% larger
+  - Card height was a fixed `0.36` of the monitor height
+  - The size is now `cardHeightFraction` and `cardAspect` in `Carousel.qml`
+  - Width follows from the height and the portrait ratio, so both grew
+  - `test-qs-wallpaper.sh` still pins the portrait shape
+
+- `custom/qs-network` follows a link change in about a second
+  - The module ran `QsNetworkPanel.sh status` every 10s
+  - A cable pulled, or a NetworkManager state change, sat unnoticed in the bar
+  - `interval` is 1 now; the script takes tens of milliseconds per run
+  - It stays polling, not an event subscription: Waybar has no push API for `exec`
+  - The README states the rate and the cost
 
 - Quickshell applets unified on dynamic Wallust theme resolution
   - Portable `MaterialThemeLoader` installed across applets
@@ -328,9 +786,17 @@
   - The runtime template carried a name `21-ghostty-font.sh` exists to fix
   - Which font was in effect depended on what ran last
   - They are identical now, and a test keeps them that way
+- The additional wallpaper download reports progress instead of looking hung
+  - `git clone` sent both streams to the log, and git draws no meter off a tty
+  - `copy.sh` passes `--progress` and tees the output, so the meter is visible
+  - A pipeline reports `tee`'s status, so git's is read from `PIPESTATUS`
 
 ## Removed:
 
+- `hyprmod` integration, sync script and window rule removed
+  - Superseded by the native Quickshell KoolDots Control Center
+  - Removed `HyprModSync.sh`, `test-hyprmod-sync.sh`, and `hyprmod.toml`
+  - Removed `hyprland-gui.lua` loading hooks and external sync workarounds
 - Hard coded keybard `pc105` from `config/hypr/lua/settings.lua`
 - Deprecated `dwindle.special_scale_factor` setting
   - `hyprctl deprecated-config` flags it on Hyprland 0.57
@@ -350,9 +816,29 @@
   - Nothing in the dots called them, in config, scripts, keybinds or docs
   - It had fallen well behind the current config layout
   - A replacement install/upgrade TUI is planned
+- `docs/LuaScriptsMigrationPlan.md`
+  - The bash-to-Lua migration it tracked is finished
+  - Its verification notes described steps that no longer exist
 
 ---- 
 
+## v2.3.28.1
+
+## Fixed:
+
+- `unbind(...)` works on installs older than v2.3.26.2
+  - v2.3.24 to v2.3.26.1 shipped a `user_keybinds.lua` with only `bind` in it
+  - The helper exported `unbind` and `dispatch`, the template never pulled them
+  - A call was `attempt to call a nil value`, which aborts the whole file
+  - `user_overrides.lua` reports that as one `[WARN]`, so the key looked inert
+  - A hand-written `pcall(hl.unbind, ...)` worked, bypassing the helper
+  - So the helper read as having no `unbind` at all, which is what was reported
+  - `copy.sh` only ADDS missing `UserConfigs` files, so v2.3.26.2 never arrived
+  - `patches/90-user-keybinds-helper-locals.sh` adds the two missing lines
+  - It adds them after the helper lines the file already has, and nothing else
+  - Issue: [#164](https://github.com/LinuxBeginnings/Hyprland-Dots/issues/164)
+
+---
 
 ## v2.3.28
 

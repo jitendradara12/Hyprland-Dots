@@ -41,7 +41,8 @@ Una guía práctica de los atajos de teclado predeterminados y de los archivos e
    - [6.11 `workspaces.lua`](#611-workspaceslua)
    - [6.12 `user_laptops.lua`](#612-user_laptopslua)
 7. [Aplicar, comprobar y deshacer cambios](#7-aplicar-comprobar-y-deshacer-cambios)
-8. [Lecturas adicionales](#8-lecturas-adicionales)
+8. [El panel de red / Bluetooth](#8-el-panel-de-red--bluetooth)
+9. [Lecturas adicionales](#9-lecturas-adicionales)
 
 ---
 
@@ -58,6 +59,10 @@ Hyprland (`hyprland.lua` y módulos cargados con `dofile`), no con el flujo
 anterior de `.conf`/Hyprlang. Por eso todos los ejemplos de esta guía son
 llamadas a tablas Lua como `hl.config({...})`, `hl.bind(...)` o
 `apply_window_rule({...})`.
+
+Hyprlang (`.conf`) ya no es compatible. `copy.sh` migra una configuración
+`.conf` existente a `.lua` y archiva los archivos antiguos en `LegacyConfigs/`,
+así que las ediciones antiguas de `.conf` dejan de aplicarse tras actualizar.
 
 La disposición está dividida deliberadamente en dos partes:
 
@@ -320,11 +325,12 @@ importar en un solo sentido. Descripción completa:
 | `SUPER + T`                | Selector global de tema (Wallust) |
 | `SUPER + W`                | Elegir fondo de pantalla          |
 | `SUPER + SHIFT + W`        | Efectos del fondo de pantalla     |
-| `SUPER + CTRL + ALT + W`   | Fondo de pantalla aleatorio       |
+| `CTRL + ALT + W`           | Fondo de pantalla aleatorio       |
 | `SUPER + N`                | Alternar Hyprsunset (luz nocturna) |
 | `SUPER + SHIFT + G`        | Alternar el modo juego            |
 | `SUPER + SHIFT + X`        | Alternar el efecto wobble de las ventanas |
 | `SUPER + ALT + O`          | Alternar el desenfoque            |
+| `SUPER + ALT + SHIFT + O`  | Recorrer variantes de desenfoque (0.57+) |
 | `SUPER + SHIFT + A`        | Menú de animaciones              |
 | `SUPER + SHIFT + B`        | Menú de modos de bordes arcoíris  |
 | `SUPER + SHIFT + O`        | Cambiar el tema de oh-my-zsh      |
@@ -349,27 +355,32 @@ importar en un solo sentido. Descripción completa:
 Estas usan la combinación `""` (sin modificador) y están marcadas como `locked`,
 así que siguen funcionando con la pantalla de bloqueo activa.
 
-| Teclas                                                        | Acción                             |
-| ------------------------------------------------------------- | ---------------------------------- |
-| `XF86AudioRaiseVolume` / `XF86AudioLowerVolume`               | Subir / bajar el volumen           |
-| `ALT + XF86AudioRaiseVolume` / `LowerVolume`                  | Subir / bajar el volumen (paso fino) |
-| `XF86AudioMute`                                               | Silenciar / reactivar              |
-| `XF86AudioMicMute`                                            | Silenciar / reactivar el micrófono |
-| `XF86AudioPlay` / `Pause` / `Next` / `Prev` / `Stop`          | Control de reproducción            |
-| `XF86MonBrightnessUp` / `Down`                                | Brillo de la pantalla              |
-| `CTRL + ALT + =` / `-`, `CTRL + ALT + KP_Add` / `KP_Subtract` | Brillo de la pantalla (sin fila Fn) |
-| `XF86KbdBrightnessUp` / `Down` / `KbdLightOnOff`              | Retroiluminación del teclado       |
-| `XF86TouchpadToggle`                                          | Activar / desactivar el touchpad   |
-| `XF86Sleep`                                                   | Suspender                          |
-| `XF86Rfkill`                                                  | Modo avión                         |
-| `XF86Launch1`                                                 | Botón Armoury Crate de ASUS        |
-| `XF86Launch3`                                                 | ASUS: siguiente perfil de RGB del teclado |
-| `XF86Launch4`                                                 | ASUS: siguiente perfil de ventiladores |
+| Teclas                                                                                   | Acción                                    |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `XF86AudioRaiseVolume` / `XF86AudioLowerVolume`                                          | Subir / bajar el volumen                  |
+| `ALT + XF86AudioRaiseVolume` / `XF86AudioLowerVolume`                                    | Subir / bajar el volumen (paso fino)      |
+| `XF86AudioMute`                                                                          | Silenciar / reactivar                     |
+| `XF86AudioMicMute`                                                                       | Silenciar / reactivar el micrófono        |
+| `XF86AudioPlay` / `XF86AudioPause` / `XF86AudioNext` / `XF86AudioPrev` / `XF86AudioStop` | Control de reproducción                   |
+| `XF86MonBrightnessUp` / `XF86MonBrightnessDown`                                          | Brillo de la pantalla                     |
+| `CTRL + ALT + =` / `-`, `CTRL + ALT + KP_Add` / `KP_Subtract`                            | Brillo de la pantalla (sin fila Fn)       |
+| `XF86KbdBrightnessUp` / `XF86KbdBrightnessDown` / `XF86KbdLightOnOff`                    | Retroiluminación del teclado              |
+| `XF86TouchpadToggle`                                                                     | Activar / desactivar el touchpad          |
+| `XF86Sleep`                                                                              | Suspender                                 |
+| `XF86Rfkill`                                                                             | Modo avión                                |
+| `XF86Launch1`                                                                            | Botón Armoury Crate de ASUS               |
+| `XF86Launch3`                                                                            | ASUS: siguiente perfil de RGB del teclado |
+| `XF86Launch4`                                                                            | ASUS: siguiente perfil de ventiladores    |
 
 También hay un submapa de paso directo del teclado: `SUPER + SHIFT + P` envía sus
 pulsaciones a la ventana enfocada (útil para máquinas virtuales y sesiones
 remotas), y `SUPER + ALT + P` sale de él. Waybar muestra `submap: Bind KB`
 mientras está activo.
+
+El panel de red / Bluetooth no tiene atajo predeterminado, por eso no aparece en
+las tablas anteriores. La sección 8 muestra la línea `bind(...)` para asignarle
+uno; `SUPER + CTRL + N` está libre y es el que usa ese ejemplo. Una vez añadido,
+`SUPER + SHIFT + K` lo lista con su descripción.
 
 ---
 
@@ -641,6 +652,25 @@ hl.config({
       size = 8,
       passes = 3,
       xray = true,
+    },
+  },
+})
+```
+
+Las variantes de desenfoque llegaron en Hyprland 0.57 y sustituyen el
+desenfoque kawase por una de `kawase`, `frost`, `ripple`, `drops`, `water`,
+`fluid_jar`, `prism`, `heat_shimmer`, `acrylic`, `aurora` o `haze`.
+`SUPER + ALT + SHIFT + O` las recorre para la sesión actual
+(`ChangeBlur.sh --variant-next`), y `ChangeBlur.sh --variant frost` elige una
+directamente. Para conservarla tras un reload, defina `variant` en la tabla
+siguiente: `frost` y `prism` leen `glass`, y las variantes animadas consumen GPU:
+
+```lua
+hl.config({
+  decoration = {
+    blur = {
+      variant = "frost",
+      glass = { refraction = 20.0, size = 40.0, roughness = 1.0 },
     },
   },
 })
@@ -984,7 +1014,49 @@ Consulte [`HOWTO-Upgrade-Dotfiles.md`](./HOWTO-Upgrade-Dotfiles.md).
 
 ---
 
-## 8. Lecturas adicionales
+## 8. El panel de red / Bluetooth
+
+El icono de la derecha de Waybar (`custom/qs-network`) abre un panel de Quickshell
+para las conexiones cableadas, inalámbricas y Bluetooth. El clic izquierdo lo
+muestra u oculta, el clic derecho sigue abriendo `nmtui`. No tiene atajo
+predeterminado; añada uno en `user_keybinds.lua` si lo quiere en el teclado:
+
+```lua
+bind("SUPER CTRL", "N", exec_cmd("$HOME/.config/hypr/scripts/QsNetworkPanel.sh toggle"),
+  { description = "Panel de red" })
+```
+
+El panel permanece oculto hasta que se abre, se despliega en la esquina superior
+derecha bajo el módulo, y se cierra con su botón 󰅖, con el mismo clic de Waybar o
+con un clic en cualquier punto fuera de él.
+
+Cada pestaña cubre un tipo de dispositivo: Ethernet, Wi-Fi y Bluetooth, más
+Tailscale, Docker y Podman cuando esas herramientas o sus interfaces existen. Al
+hacer clic en un dispositivo o en una red se conecta o se desconecta; una red
+Wi-Fi protegida pide la contraseña en el propio panel. El bloque de información
+muestra Dirección, Puerta de enlace, DNS y MAC del enlace activo, con todas las
+direcciones de esa interfaz, alias incluidos.
+
+Hay dos situaciones que conviene conocer, porque el panel se comporta distinto:
+
+- **NetworkManager no gestiona la NIC.** Algunas imágenes de máquina virtual
+entregan la interfaz a `/etc/network/interfaces`, y NetworkManager la informa
+como `unmanaged`; antes la pestaña Ethernet quedaba vacía. Ahora el dispositivo
+aparece en solo lectura, con la dirección, la puerta de enlace y la MAC que
+informa el kernel, y sin Conectar/Desconectar en esa fila. Cómo pasar la NIC a
+NetworkManager se describe en
+[`network-widget/README.md`](../config/quickshell/network-widget/README.md).
+- **Falta `nmcli`.** La lista cableada se lee de `ip` y `/sys/class/net` en vez
+de quedar vacía, el pie explica el motivo en el color de error y se envía una
+notificación por sesión indicando lo que falta. Instale `networkmanager` para
+recuperar el panel completo.
+
+El DNS se lee de `/etc/resolv.conf`; cuando systemd-resolved deja allí solo su
+stub `127.0.0.53`, el panel pregunta a `resolvectl` por los servidores reales.
+
+---
+
+## 9. Lecturas adicionales
 
 Las guías HOWTO por archivo están en `docs/`:
 

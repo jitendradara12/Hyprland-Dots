@@ -5,9 +5,6 @@
   font-family: "JetBrainsMono Nerd Font";
   font-weight: bold;
   min-height: 0;
-  /* set font-size to 100% if font scaling is set to 1.00 using nwg-look */
-  /* NOTE: Waybar v14+ ignores % font-size values */
-  font-size: 99%;
   font-feature-settings: '"zero", "ss01", "ss02", "ss03", "ss04", "ss05", "cv31"';
   padding: 1px;
 }
@@ -96,7 +93,8 @@ window#waybar.hidden {
 #custom-weather.showyIcyDay,
 #custom-weather.snowyIcyNight,
 #custom-weather.sunnyDay,
-#custom-qs-network {
+#custom-qs-network,
+#custom-qs-weather {
   color: #fcba03;
   padding-top: 3px;
   padding-bottom: 3px;
@@ -146,7 +144,7 @@ window#waybar.hidden {
   padding-left: 4px;
   padding-right: 4px;
   animation: gradient_f 20s ease-in infinite;
-  transition: all 0.5s cubic-bezier(0.55, -0.68, 0.48, 1.682);
+  transition: background-color 0.5s cubic-bezier(0.55, -0.68, 0.48, 1.682), color 0.5s cubic-bezier(0.55, -0.68, 0.48, 1.682);
   color: #fcba03;
 }
 
@@ -158,7 +156,7 @@ window#waybar.hidden {
   padding-left: 2px;
   padding-right: 2px;
   animation: gradient_f 20s ease-in infinite;
-  transition: all 0.3s cubic-bezier(0.55, -0.68, 0.48, 1.682);
+  transition: background-color 0.3s cubic-bezier(0.55, -0.68, 0.48, 1.682), color 0.3s cubic-bezier(0.55, -0.68, 0.48, 1.682);
 }
 
 #workspaces button.persistent {
@@ -174,7 +172,7 @@ window#waybar.hidden {
   padding-left: 8px;
   padding-right: 8px;
   animation: gradient_f 20s ease-in infinite;
-  transition: all 0.3s cubic-bezier(0.55, -0.68, 0.48, 1.682);
+  transition: background-color 0.3s cubic-bezier(0.55, -0.68, 0.48, 1.682), color 0.3s cubic-bezier(0.55, -0.68, 0.48, 1.682);
 }
 
 #workspaces button.urgent {

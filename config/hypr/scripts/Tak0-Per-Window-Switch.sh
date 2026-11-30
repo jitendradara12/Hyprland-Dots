@@ -76,7 +76,7 @@ if [[ -z "$raw_layouts" ]]; then
     exit 1
 fi
 
-kb_layouts=($raw_layouts)
+read -r -a kb_layouts <<< "$raw_layouts"
 count=${#kb_layouts[@]}
 
 # Get current active window ID/address
@@ -166,6 +166,12 @@ subscribe() {
   local runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   local SOCKET2=""
 
+  # Single-instance guard: atomic, unlike a pgrep check (race on rapid presses)
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$runtime_dir/kb_layout_per_window.lock"
+    flock -n 9 || exit 0
+  fi
+
   if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     SOCKET2="$runtime_dir/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock"
   fi
@@ -193,24 +199,88 @@ subscribe() {
   done
 }
 
+# Tak0-Layout-Tracker.py (adapted from tak0-layout, the original project:
+# https://github.com/tak0dan/QoL-Script-For-Hyprland-By-Tak00/tree/main/layout-tracker)
+# keeps a layout per window like the listener below, and also learns how long
+# each layout is used per app, so a new window opens in the layout you most
+# likely want. It is used when python3 is available; without it the listener
+# below keeps working as before.
+TRACKER="$(dirname "$SCRIPT_PATH")/Tak0-Layout-Tracker.py"
+
+tracker_available() {
+  [[ -x "$TRACKER" ]] && command -v python3 >/dev/null 2>&1
+}
+
+tracker_toggle() {
+  # If the legacy shell listener was running, stop it so the two don't fight
+  pkill -f "$SCRIPT_NAME.*--listener" 2>/dev/null || true
+
+  # Start the tracker daemon in the background if not already running
+  if ! pgrep -f "Tak0-Layout-Tracker\.py daemon" >/dev/null 2>&1; then
+    "$TRACKER" daemon >/dev/null 2>&1 &
+  fi
+  hyprctl switchxkblayout all next >/dev/null 2>&1 || true
+
+  local name
+  name=$(hyprctl -j devices 2>/dev/null | jq -r '
+    ([.keyboards[] | select(.main and (.layout | split(",") | length > 1))][0] //
+     [.keyboards[] | select(.layout | split(",") | length > 1)][0] //
+     [.keyboards[] | select(.main)][0] //
+     .keyboards[0]).active_keymap // empty')
+  if command -v notify-send >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; then
+    notify-send -e \
+      -h string:x-canonical-private-synchronous:kb_layout_notif \
+      -h boolean:SWAYNC_BYPASS_DND:true \
+      -u low \
+      -i "$ICON" \
+      " Keyboard Layout (Per-Window)" " ${name}" 2>/dev/null || true
+  fi
+}
+
 # CLI
 case "${1:-toggle}" in
   --listener)
     subscribe
     ;;
   status)
+    if tracker_available; then
+      "$TRACKER" status
+      exit $?
+    fi
     W=$(get_win)
     load_map "$W"
     ;;
+  stats)
+    if tracker_available; then
+      shift
+      "$TRACKER" stats "$@"
+      exit $?
+    fi
+    echo "Stats requires Tak0-Layout-Tracker.py and python3." >&2
+    exit 1
+    ;;
+  forget)
+    if tracker_available; then
+      shift
+      "$TRACKER" forget "$@"
+      exit $?
+    fi
+    echo "Forget requires Tak0-Layout-Tracker.py and python3." >&2
+    exit 1
+    ;;
   toggle|"")
-    # Ensure only one listener is active
-    if ! pgrep -f "$SCRIPT_NAME.*--listener" >/dev/null 2>&1; then
-      "$SCRIPT_PATH" --listener &
+    if tracker_available; then
+      tracker_toggle
+      exit 0
+    fi
+    # The listener takes an flock and exits at once if one already runs
+    if command -v flock >/dev/null 2>&1 || ! pgrep -f "$SCRIPT_NAME.*--listener" >/dev/null 2>&1; then
+      "$SCRIPT_PATH" --listener >/dev/null 2>&1 &
     fi
     cmd_toggle
     ;;
   *)
-    echo "Usage: $SCRIPT_NAME [toggle|status]" >&2
+    echo "Usage: $SCRIPT_NAME [toggle|status|stats|forget]" >&2
     exit 1
     ;;
 esac

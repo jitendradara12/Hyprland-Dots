@@ -92,8 +92,8 @@ actcheckbox=black,cyan
 '
 fi
 MIN_EXPRESS_VERSION="2.3.18"
-# Hyprland Lua config requires Hyprland 0.55+.
-MIN_LUA_HYPRLAND_VERSION="0.55"
+# Hyprland Lua config requires Hyprland 0.56+.
+MIN_LUA_HYPRLAND_VERSION="0.56"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOTFILES_DIR="$SCRIPT_DIR"
 export DOTFILES_DIR
@@ -372,7 +372,7 @@ version_gte() {
   [ "$1" = "$(echo -e "$1\n$2" | sort -V | tail -n1)" ]
 }
 
-# Parse installed Hyprland version (e.g. 0.55.4) from hyprctl/Hyprland.
+# Parse installed Hyprland version (e.g. 0.56.2) from hyprctl/Hyprland.
 # hyprctl version requires a running daemon; fall back to the Hyprland binary
 # (which always reports its own version) when no version can be parsed.
 _parse_hyprland_ver_from_output() {
@@ -424,7 +424,7 @@ warn_hyprland_too_low_for_lua() {
   if [ -z "$ver" ]; then
     ver="unknown"
   fi
-  echo "${WARN} Hyprland Version ${ver} is too low. Installing Hyprlang config, upgrade Hyprland and re-run copy.sh" 2>&1 | tee -a "$log"
+  echo "${WARN} Hyprland Version ${ver} is too low. Hyprlang (.conf) is no longer supported; Hyprland v${MIN_LUA_HYPRLAND_VERSION} or newer is required. Upgrade Hyprland and re-run copy.sh" 2>&1 | tee -a "$log"
 }
 
 get_installed_dotfiles_version() {
@@ -550,11 +550,12 @@ prepare_fresh_install_hypr() {
 }
 print_usage() {
   cat <<'EOF'
-Usage: copy.sh [--upgrade] [--express-upgrade] [--help]
+Usage: copy.sh [--upgrade] [--express-upgrade] [--layout-tracker] [--help]
 
 Options:
   --upgrade           Run the script in upgrade mode (can still prompt for express).
   --express-upgrade   Upgrade with express behavior (no restore prompts, trims backups).
+  --layout-tracker    Enable the per-window layout tracker as a user service (asked about on install).
   --tty               Force basic TTY prompts (no whiptail menu).
   -h, --help          Show this help message and exit.
 EOF
@@ -563,6 +564,7 @@ EOF
 UPGRADE_MODE=0
 EXPRESS_MODE=0
 MIGRATE_HYPR_TO_LUA=0
+LAYOUT_TRACKER=0
 RUN_MODE=""
 
 while [[ $# -gt 0 ]]; do
@@ -575,6 +577,9 @@ while [[ $# -gt 0 ]]; do
     UPGRADE_MODE=1
     EXPRESS_MODE=1
     RUN_MODE="express"
+    ;;
+  --layout-tracker)
+    LAYOUT_TRACKER=1
     ;;
   --tty)
     COPY_TUI_BACKEND="basic"
@@ -680,7 +685,8 @@ print_color() {
 # Check /etc/os-release for Ubuntu or Debian and warn about Hyprland version requirement
 if grep -iqE '^(ID_LIKE|ID)=.*(ubuntu|debian)' /etc/os-release >/dev/null 2>&1; then
   printf "\n%.0s" {1..1}
-  print_color $WARNING "\nThese Dotfiles are only supported on Hyprland v0.55 or greater. Do not install on older versions of Hyprland.\n"
+  print_color $WARNING "\nThese Dotfiles are only supported on Hyprland v0.56 or greater. Do not install on older versions of Hyprland.\n"
+  print_color $WARNING "Hyprlang (.conf) is no longer supported. An existing .conf config is migrated to LUA/.lua by copy.sh.\n"
   while true; do
     echo -n "${CAT} Do you want to continue anyway? (y/N): "
     read _continue
@@ -784,7 +790,6 @@ model=$(prompt_detect_model)
 prompt_keyboard_layout "$layout" "$variant" "$model" "$LOG"
 
 enable_asusctl "$LOG"
-enable_blueman "$LOG"
 enable_ags "$LOG"
 enable_quickshell "$LOG"
 ensure_keybinds_init "$LOG"
@@ -849,8 +854,8 @@ printf "\n%.0s" {1..1}
 prompt_clock_format "$LOG"
 printf "\n%.0s" {1..1}
 
-# Upgrade/express: confirm Hyprlang -> Lua migration (default yes).
-# Lua requires Hyprland 0.55+; otherwise stay on Hyprlang.
+# Upgrade/express: migrate any Hyprlang (.conf) config to Lua (default yes).
+# Hyprlang is no longer supported; the Lua config needs Hyprland 0.56+.
 if [ "$RUN_MODE" = "upgrade" ] || [ "$RUN_MODE" = "express" ]; then
   if hyprland_supports_lua; then
     prompt_lua_migration "$LOG"
@@ -872,6 +877,18 @@ seed_upgrade_userconfigs "$LOG"
 capture_upgrade_runtime_selection_state
 capture_runtime_personal_state "$LOG"
 
+# Waybar reloads from the files this script is about to replace, and exits when
+# the file it is watching is gone: copy_waybar removes the waybar directory that
+# holds `config` and `style.css`, copy_phase2 moves the whole hypr tree aside for
+# the fresh copy, and the waybar.service block below stops a bar that a distro
+# runs through systemd. Nothing here ever brought the bar back, so the session
+# was left without one. Remember whether there was a bar to restore; the restart
+# itself happens once the installed config and style are final.
+waybar_was_running=0
+if pgrep -x waybar >/dev/null 2>&1 || pgrep -x '\.waybar-wrapped' >/dev/null 2>&1; then
+  waybar_was_running=1
+fi
+
 printf "${INFO} - copying dotfiles ${SKY_BLUE}first${RESET} part\n"
 copy_phase1 "$LOG" "$RUN_MODE"
 printf "\n%.0s" {1..1}
@@ -881,10 +898,10 @@ printf "${INFO} - Copying dotfiles ${SKY_BLUE}second${RESET} part\n"
 copy_phase2 "$LOG"
 preserve_custom_sddm_configs "$LOG"
 ensure_lua_keybinds "$LOG"
-# Fresh copy defaults to Lua config when Hyprland is 0.55+.
-# Older Hyprland keeps Hyprlang (.conf) entrypoint.
+# Hyprlang (.conf) is no longer supported, so every install lands on Lua.
+# A build older than 0.56 cannot run it, and gets the too-low warning instead.
 # When version detection fails on a fresh install (daemon not yet running),
-# default to Lua — 0.55+ is the minimum supported version.
+# default to Lua — 0.56+ is the minimum supported version.
 if [ "$RUN_MODE" = "install" ]; then
   _hl_install_ver="$(get_hyprland_version)"
   if [ -z "$_hl_install_ver" ] || version_gte "$_hl_install_ver" "$MIN_LUA_HYPRLAND_VERSION"; then
@@ -1072,19 +1089,15 @@ if [ "$RUN_MODE" = "install" ]; then
     fi
   fi
 
-  # Ensure overview and qs-hyprview subdirectories exist
-  DIRPATH_OVERVIEW="$DIRPATH_QS/overview"
-  if [ ! -d "$DIRPATH_OVERVIEW" ] && [ -d "$DOTFILES_DIR/config/quickshell/overview" ]; then
-    echo "${INFO} - Copying quickshell overview config..." 2>&1 | tee -a "$LOG"
-    cp -r "$DOTFILES_DIR/config/quickshell/overview" "$DIRPATH_QS/" 2>&1 | tee -a "$LOG"
-    echo "${OK} - Quickshell overview config copied successfully" 2>&1 | tee -a "$LOG"
-  fi
-  DIRPATH_QS_HYPRVIEW="$DIRPATH_QS/qs-hyprview"
-  if [ ! -d "$DIRPATH_QS_HYPRVIEW" ] && [ -d "$DOTFILES_DIR/config/quickshell/qs-hyprview" ]; then
-    echo "${INFO} - Copying quickshell qs-hyprview config..." 2>&1 | tee -a "$LOG"
-    cp -r "$DOTFILES_DIR/config/quickshell/qs-hyprview" "$DIRPATH_QS/" 2>&1 | tee -a "$LOG"
-    echo "${OK} - Quickshell qs-hyprview config copied successfully" 2>&1 | tee -a "$LOG"
-  fi
+  # Ensure all quickshell applet subdirectories exist
+  local sub
+  for sub in overview qs-hyprview network-widget keybinds wallpaper weather; do
+    if [ ! -d "$DIRPATH_QS/$sub" ] && [ -d "$DOTFILES_DIR/config/quickshell/$sub" ]; then
+      echo "${INFO} - Copying quickshell $sub config..." 2>&1 | tee -a "$LOG"
+      cp -r "$DOTFILES_DIR/config/quickshell/$sub" "$DIRPATH_QS/" 2>&1 | tee -a "$LOG"
+      echo "${OK} - Quickshell $sub config copied successfully" 2>&1 | tee -a "$LOG"
+    fi
+  done
 else
   # Upgrade/express: sync repo quickshell files in place so user-created
   # quickshell apps are preserved instead of being moved to a backup.
@@ -1109,7 +1122,8 @@ printf "\n%.0s" {1..1}
 restore_hypr_files "$LOG" "$EXPRESS_MODE"
 apply_user_patches "$LOG"
 restore_runtime_personal_state "$LOG"
-# After restores, migrate restored Hyprlang customizations to Lua when approved.
+# After restores, migrate restored Hyprlang (.conf) customizations to Lua.
+# Hyprlang is no longer supported, so an unmigrated .conf never loads.
 if [ "$RUN_MODE" = "upgrade" ] || [ "$RUN_MODE" = "express" ]; then
   migrate_hypr_to_lua_if_needed "$LOG" "${MIGRATE_HYPR_TO_LUA:-0}" || true
 fi
@@ -1183,6 +1197,9 @@ if command -v systemctl >/dev/null 2>&1; then
   fi
 fi
 
+# Optional layout tracker service (the unit was copied above, it is only enabled on request)
+prompt_layout_tracker "$LOG"
+
 chassis_type=$(detect_waybar_config)
 if [ "$chassis_type" = "desktop" ]; then
   config_file="$waybar_config"
@@ -1239,11 +1256,16 @@ default_wallpapers_count=$(find "$SCRIPT_DIR/wallpapers" -type f 2>/dev/null | w
 WALLPAPER_BANK_MIN_FILES=$(( ${default_wallpapers_count:-0} + 15 ))
 
 download_wallpaper_bank() {
-  local clone_dir revision
+  local clone_dir revision clone_status
   clone_dir=$(mktemp -d "${TMPDIR:-/tmp}/wallpaper-bank.XXXXXX") || return 1
   trap 'rm -rf "$clone_dir"' EXIT INT TERM
 
-  if ! git clone --depth 1 --single-branch "$WALLPAPER_BANK_REPO" "$clone_dir/Wallpaper-Bank" >>"$LOG" 2>&1; then
+  # --progress draws the transfer meter even though stderr is not a terminal,
+  # and tee keeps the clone output in the log as well as on screen. The
+  # pipeline reports tee's status, so git's exit code is read from PIPESTATUS.
+  git clone --progress --depth 1 --single-branch "$WALLPAPER_BANK_REPO" "$clone_dir/Wallpaper-Bank" 2>&1 | tee -a "$LOG"
+  clone_status=${PIPESTATUS[0]}
+  if [ "$clone_status" -ne 0 ]; then
     echo "${ERROR} Downloading additional wallpapers failed" | tee -a "$LOG"
     trap - EXIT INT TERM
     rm -rf "$clone_dir"
@@ -1433,6 +1455,24 @@ fi
 
 # Ensure shell profile sources /etc/profile (fixes flatpak not showing in rofi on Debian)
 ensure_shell_profile_sources_etc_profile "$LOG"
+
+# Bring back the bar that the copy took down. WaybarStartup.sh owns the Waybar
+# lifecycle - one-instance lock, masked waybar.service, duplicate clean-up - so
+# exactly one bar returns with the newly installed config and style.
+if [ "$waybar_was_running" -eq 1 ]; then
+  waybar_startup="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/scripts/WaybarStartup.sh"
+  if [ -x "$waybar_startup" ]; then
+    echo "${INFO} - Restarting Waybar with the installed config..." 2>&1 | tee -a "$LOG"
+    "$waybar_startup" --restart 2>&1 | tee -a "$LOG" || true
+    if pgrep -x waybar >/dev/null 2>&1 || pgrep -x '\.waybar-wrapped' >/dev/null 2>&1; then
+      echo "${OK} - Waybar is running again." 2>&1 | tee -a "$LOG"
+    else
+      echo "${WARN} - Waybar did not come back. Run ${YELLOW}SUPER ALT R${RESET} and check ${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar.log" 2>&1 | tee -a "$LOG"
+    fi
+  else
+    echo "${WARN} - WaybarStartup.sh not found at $waybar_startup; start Waybar manually." 2>&1 | tee -a "$LOG"
+  fi
+fi
 
 printf "\n%.0s" {1..2}
 printf "${OK} GREAT! KooL's Hyprland-Dots is now Loaded & Ready !!! "

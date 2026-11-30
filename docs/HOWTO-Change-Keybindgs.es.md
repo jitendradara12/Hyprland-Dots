@@ -321,3 +321,9 @@ Si no está seguro del nombre exacto de una tecla especial o no estándar:
 
 ### 4. ¿Cómo puedo ver todos los atajos de teclado actualmente activos?
 - Ejecute `hyprctl binds` en su terminal, o presione `SUPER + SHIFT + K` para abrir el menú de búsqueda de atajos de Rofi.
+
+### 5. ¿Cómo puedo gestionar y personalizar los atajos con una interfaz gráfica?
+- Presione `SUPER + SHIFT + E` para abrir el **Centro de Control de KoolDots**.
+- Vaya a la pestaña **Keybinds** para inspeccionar todos los atajos activos (del sistema y de usuario), buscar por tecla o descripción, reasignar combinaciones y agregar nuevos atajos con validación de sintaxis y detección de duplicados.
+- Alternativamente, edite `~/.config/hypr/UserConfigs/user_keybinds.lua` directamente en su editor de texto.
+- Los cambios guardados en `user_keybinds.lua` se aplican de inmediato gracias a `LuaConfigWatch.sh` sin reiniciar Hyprland.

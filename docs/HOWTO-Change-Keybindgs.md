@@ -321,3 +321,8 @@ If you are unsure of the exact key name for a special or non-standard key:
 
 ### 4. How can I see all currently active keybindings?
 - Run `hyprctl binds` in your terminal, or press `SUPER + SHIFT + K` to open the Rofi Keybinds Search menu.
+
+### 5. How can I manage and customize keybindings with a GUI?
+- Press `SUPER + SHIFT + E` to open the **KoolDots Control Center**.
+- Navigate to the **Keybinds** tab to inspect all active system and user shortcuts, search by key or description, remap chords, and add new bindings with integrated Lua syntax and duplicate collision checks.
+- Alternatively, edit `~/.config/hypr/UserConfigs/user_keybinds.lua` directly in your text editor.

@@ -158,6 +158,13 @@ end
 
 local function workspace_value(value)
   value = trim(value)
+  -- Lua reads "+1" as the number 1, and Hyprland turns a Lua number into a
+  -- workspace selector with std::to_string, so `movetoworkspace +1` arrived as
+  -- the absolute workspace 1. A signed value stays a string, which Hyprland
+  -- parses as relative, the same way `hyprctl dispatch` always has.
+  if value:match("^[+-]%d+$") then
+    return value
+  end
   return tonumber(value) or value
 end
 
@@ -470,7 +477,8 @@ bind(
 )
 bind("SUPER", "H", exec_cmd("$HOME/.config/hypr/scripts/KeyHints.sh"), { description = "help / cheat sheet" })
 bind("SUPER ALT", "R", exec_cmd("$HOME/.config/hypr/scripts/Refresh.sh"), { description = "refresh waybar and menus" })
-bind("SUPER ALT", "E", exec_cmd("$HOME/.config/hypr/scripts/RofiEmoji.sh"), { description = "emoji menu" })
+bind("SUPER ALT", "E", exec_cmd("$HOME/.config/hypr/scripts/Kool_Quick_Settings.sh"), { description = "Quick settings menu (legacy)" })
+bind("SUPER CTRL", "E", exec_cmd("$HOME/.config/hypr/scripts/RofiEmoji.sh"), { description = "emoji menu" })
 bind("SUPER", "S", exec_cmd("$HOME/.config/hypr/scripts/RofiSearch.sh"), { description = "web search" })
 bind(
   "SUPER CTRL",
@@ -481,6 +489,9 @@ bind(
   { description = "window switcher" }
 )
 bind("SUPER ALT", "O", exec_cmd("$HOME/.config/hypr/scripts/ChangeBlur.sh"), { description = "toggle blur" })
+-- Blur variants (Hyprland 0.57+). The strength cycle stays on SUPER ALT O; this
+-- steps through the eleven variants, and is a no-op below 0.57.
+bind("SUPER ALT SHIFT", "O", exec_cmd("$HOME/.config/hypr/scripts/ChangeBlur.sh --variant-next"), { description = "cycle blur variant" })
 bind("SUPER SHIFT", "G", exec_cmd("$HOME/.config/hypr/scripts/GameMode.sh"), { description = "toggle game mode" })
 -- Window wobble (Hyprland 0.57+). SUPER SHIFT W was already taken by the
 -- wallpaper effects script, and every other W combo (SUPER, SUPER CTRL,
@@ -605,7 +616,10 @@ bind(
   { description = "Toggle Hyprsunset - night light" }
 )
 bind("SUPER SHIFT", "M", exec_cmd("$HOME/.config/hypr/UserScripts/RofiBeats.sh"), { description = "online music" })
-bind("SUPER", "W", exec_cmd("$HOME/.config/hypr/scripts/WallpaperSelect.sh"), { description = "select wallpaper" })
+-- The Quickshell carousel where it can run, the rofi menu where it cannot.
+-- QsWallpaper.sh picks the one that is available, so neither distro loses the
+-- bind and the video wallpapers stay reachable on quickshell installs.
+bind("SUPER", "W", exec_cmd("$HOME/.config/hypr/scripts/QsWallpaper.sh select"), { description = "select wallpaper" })
 bind(
   "SUPER SHIFT",
   "W",
@@ -657,7 +671,7 @@ bind(
   exec_cmd("$HOME/.config/hypr/scripts/Tak0-Per-Window-Switch.sh"),
   { description = "switch keyboard layout per-window", locked = true }
 )
-bind("SUPER ALT", "C", exec_cmd("$HOME/.config/hypr/UserScripts/RofiCalc.sh"), { description = "calculator" })
+bind("SUPER ALT", "C", exec_cmd("qalculate-gtk"), { description = "calculator (Qalculate!)" })
 bind(
   "SUPER CTRL",
   "F9",
@@ -697,8 +711,8 @@ bind("SUPER SHIFT", "N", exec_cmd("swaync-client -t -sw"), { description = "noti
 bind(
   "SUPER SHIFT",
   "E",
-  exec_cmd("$HOME/.config/hypr/scripts/Kool_Quick_Settings.sh"),
-  { description = "Quick settings menu" }
+  exec_cmd("$HOME/.config/hypr/scripts/KoolControlCenter.sh"),
+  { description = "KoolDots Control Center" }
 )
 bind("SUPER CTRL", "D", dispatch("layoutmsg", "removemaster"), { description = "remove master" })
 bind("SUPER", "I", dispatch("layoutmsg", "addmaster"), { description = "add master" })

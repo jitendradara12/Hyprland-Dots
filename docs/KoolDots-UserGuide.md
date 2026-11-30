@@ -41,7 +41,8 @@ A practical guide to the default keybindings and to the files in
    - [6.11 `workspaces.lua`](#611-workspaceslua)
    - [6.12 `user_laptops.lua`](#612-user_laptopslua)
 7. [Applying, checking and undoing changes](#7-applying-checking-and-undoing-changes)
-8. [Further reading](#8-further-reading)
+8. [The network / Bluetooth panel](#8-the-network--bluetooth-panel)
+9. [Further reading](#9-further-reading)
 
 ---
 
@@ -57,6 +58,10 @@ The current configuration is written in Hyprland's **Lua config API**
 (`hyprland.lua` plus modules loaded with `dofile`), not the older
 `.conf`/Hyprlang workflow. That is why every example in this guide is a Lua
 table call such as `hl.config({...})`, `hl.bind(...)` or `apply_window_rule({...})`.
+
+Hyprlang (`.conf`) is no longer supported. `copy.sh` migrates an existing
+`.conf` setup to `.lua` and archives the old files under `LegacyConfigs/`,
+so old `.conf` edits no longer take effect after an upgrade.
 
 The layout is deliberately split in two:
 
@@ -310,11 +315,12 @@ files, which it can import one way. Full description:
 | `SUPER + T`                | Global theme switcher (Wallust)   |
 | `SUPER + W`                | Select wallpaper                  |
 | `SUPER + SHIFT + W`        | Wallpaper effects                 |
-| `SUPER + CTRL + ALT + W`   | Random wallpaper                  |
+| `CTRL + ALT + W`           | Random wallpaper                  |
 | `SUPER + N`                | Toggle Hyprsunset (night light)   |
 | `SUPER + SHIFT + G`        | Toggle game mode                  |
 | `SUPER + SHIFT + X`        | Toggle window wobble              |
 | `SUPER + ALT + O`          | Toggle blur                       |
+| `SUPER + ALT + SHIFT + O`  | Cycle blur variant (0.57+)        |
 | `SUPER + SHIFT + A`        | Animations menu                   |
 | `SUPER + SHIFT + B`        | Rainbow borders mode menu         |
 | `SUPER + SHIFT + O`        | Change oh-my-zsh theme            |
@@ -339,26 +345,31 @@ files, which it can import one way. Full description:
 These use the `""` (no modifier) chord and are marked `locked`, so they keep
 working with the lockscreen up.
 
-| Keys                                                          | Action                          |
-| ------------------------------------------------------------- | ------------------------------- |
-| `XF86AudioRaiseVolume` / `XF86AudioLowerVolume`               | Volume up / down                |
-| `ALT + XF86AudioRaiseVolume` / `LowerVolume`                  | Volume up / down (fine step)    |
-| `XF86AudioMute`                                               | Mute / unmute                   |
-| `XF86AudioMicMute`                                            | Mute / unmute microphone        |
-| `XF86AudioPlay` / `Pause` / `Next` / `Prev` / `Stop`          | Media transport                 |
-| `XF86MonBrightnessUp` / `Down`                                | Screen brightness               |
-| `CTRL + ALT + =` / `-`, `CTRL + ALT + KP_Add` / `KP_Subtract` | Screen brightness (no Fn row)   |
-| `XF86KbdBrightnessUp` / `Down` / `KbdLightOnOff`              | Keyboard backlight              |
-| `XF86TouchpadToggle`                                          | Toggle touchpad                 |
-| `XF86Sleep`                                                   | Suspend                         |
-| `XF86Rfkill`                                                  | Airplane mode                   |
-| `XF86Launch1`                                                 | ASUS Armoury Crate button       |
-| `XF86Launch3`                                                 | ASUS: next keyboard RGB profile |
-| `XF86Launch4`                                                 | ASUS: next fan profile          |
+| Keys                                                                                     | Action                          |
+| ---------------------------------------------------------------------------------------- | ------------------------------- |
+| `XF86AudioRaiseVolume` / `XF86AudioLowerVolume`                                          | Volume up / down                |
+| `ALT + XF86AudioRaiseVolume` / `XF86AudioLowerVolume`                                    | Volume up / down (fine step)    |
+| `XF86AudioMute`                                                                          | Mute / unmute                   |
+| `XF86AudioMicMute`                                                                       | Mute / unmute microphone        |
+| `XF86AudioPlay` / `XF86AudioPause` / `XF86AudioNext` / `XF86AudioPrev` / `XF86AudioStop` | Media transport                 |
+| `XF86MonBrightnessUp` / `XF86MonBrightnessDown`                                          | Screen brightness               |
+| `CTRL + ALT + =` / `-`, `CTRL + ALT + KP_Add` / `KP_Subtract`                            | Screen brightness (no Fn row)   |
+| `XF86KbdBrightnessUp` / `XF86KbdBrightnessDown` / `XF86KbdLightOnOff`                    | Keyboard backlight              |
+| `XF86TouchpadToggle`                                                                     | Toggle touchpad                 |
+| `XF86Sleep`                                                                              | Suspend                         |
+| `XF86Rfkill`                                                                             | Airplane mode                   |
+| `XF86Launch1`                                                                            | ASUS Armoury Crate button       |
+| `XF86Launch3`                                                                            | ASUS: next keyboard RGB profile |
+| `XF86Launch4`                                                                            | ASUS: next fan profile          |
 
 There is also a keyboard-passthrough submap: `SUPER + SHIFT + P` sends your
 keystrokes to the focused window (useful for VMs and remote sessions), and
 `SUPER + ALT + P` leaves it. Waybar shows `submap: Bind KB` while it is active.
+
+The network / Bluetooth panel has no default binding, so it is absent from the
+tables above. Section 8 shows the `bind(...)` line for it; `SUPER + CTRL + N` is
+free and is what that example uses. Once you add it, `SUPER + SHIFT + K` lists it
+under your description.
 
 ---
 
@@ -622,6 +633,25 @@ hl.config({
       size = 8,
       passes = 3,
       xray = true,
+    },
+  },
+})
+```
+
+Blur variants arrived in Hyprland 0.57 and swap the default kawase blur for one
+of `kawase`, `frost`, `ripple`, `drops`, `water`, `fluid_jar`, `prism`,
+`heat_shimmer`, `acrylic`, `aurora` or `haze`. `SUPER + ALT + SHIFT + O` steps
+through them for the running session (`ChangeBlur.sh --variant-next`), and
+`ChangeBlur.sh --variant frost` selects one directly. To keep a choice across a
+reload, set `variant` in the table below — `frost` and `prism` read `glass`, and
+the animated variants cost GPU time:
+
+```lua
+hl.config({
+  decoration = {
+    blur = {
+      variant = "frost",
+      glass = { refraction = 20.0, size = 40.0, roughness = 1.0 },
     },
   },
 })
@@ -954,7 +984,47 @@ managed by the dotfiles and leaves `UserConfigs` and `UserScripts` alone. See
 
 ---
 
-## 8. Further reading
+## 8. The network / Bluetooth panel
+
+The right-hand Waybar icon (`custom/qs-network`) opens a Quickshell panel for the
+wired, wireless and Bluetooth connections. Left click shows or hides it, right
+click still runs `nmtui`. It has no key by default; add one in
+`user_keybinds.lua` if you want it on the keyboard:
+
+```lua
+bind("SUPER CTRL", "N", exec_cmd("$HOME/.config/hypr/scripts/QsNetworkPanel.sh toggle"),
+  { description = "Network panel" })
+```
+
+The panel stays hidden until it is opened, drops down at the top-right below the
+module, and closes with its 󰅖 button, with the same Waybar click, or with a click
+anywhere outside it.
+
+Each tab covers one kind of device — Ethernet, Wi-Fi and Bluetooth, plus
+Tailscale, Docker and Podman when those tools or their interfaces exist. Click a
+device or a network to connect or disconnect it; a locked Wi-Fi network asks for
+its password in the panel. The info block shows Address, Gateway, DNS and MAC
+for the active link, with every address on that interface, aliases included.
+
+Two situations are worth knowing, because the panel behaves differently in them:
+
+- **NetworkManager does not manage the NIC.** Some VM images give the interface
+to `/etc/network/interfaces`, and NetworkManager reports it `unmanaged`; the
+Ethernet tab used to be empty. The device is listed read-only now, with the
+address, gateway and MAC the kernel reports, and no Connect/Disconnect on that
+row. Moving the NIC under NetworkManager is described in
+[`network-widget/README.md`](../config/quickshell/network-widget/README.md).
+- **`nmcli` is missing.** The wired list is read from `ip` and `/sys/class/net`
+instead of going blank, the footer explains why in the error colour, and one
+notification per session names the missing piece. Install `networkmanager` to
+get the full panel back.
+
+DNS comes from `/etc/resolv.conf`; when systemd-resolved leaves only its
+`127.0.0.53` stub there, the panel asks `resolvectl` for the real servers.
+
+---
+
+## 9. Further reading
 
 Per-file HOWTOs live in `docs/`:
 

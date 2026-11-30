@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# ==================================================
+#  KoolDots (2026)
+#  Project URL: https://github.com/LinuxBeginnings
+#  License: GNU GPLv3
+#  SPDX-License-Identifier: GPL-3.0-or-later
+# ==================================================
+# Purpose:
+#   Unit tests for KoolSettingsEngine.sh (KoolDots Control Center backend).
+#   Verifies system info, keybind parsing, syntax/duplicate validation,
+#   window rules parsing, backup/revert, and error logging.
+
+set -uo pipefail
+
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./lib_test.sh
+source "$HERE/lib_test.sh"
+
+ENGINE="$SCRIPT_DIR/KoolSettingsEngine.sh"
+
+WORK="$(mktemp -d)"; trap 'rm -rf -- "$WORK"' EXIT
+
+INST="$WORK/home"
+HYPR="$INST/hypr"
+UC="$HYPR/UserConfigs"
+SYS="$HYPR/configs"
+STATE="$WORK/state"
+
+seed_test_env() {
+  rm -rf "$INST"
+  mkdir -p "$UC" "$SYS" "$HYPR/waybar/configs" "$STATE/hypr"
+
+  # Seed waybar config and configs dir
+  cat >"$HYPR/waybar/configs/TOP-Default" <<'JSONC'
+{
+  "layer": "top",
+  "position": "top",
+  "modules-left": ["hyprland/window"],
+  "modules-center": ["clock"],
+  "modules-right": ["tray", "pulseaudio"]
+}
+JSONC
+  ln -sf "$HYPR/waybar/configs/TOP-Default" "$HYPR/waybar/config"
+
+  # Seed user_keybinds.lua
+  cat >"$UC/user_keybinds.lua" <<'LUA'
+bind("SUPER", "Return", exec_cmd("kitty"), { description = "Terminal" })
+bind("SUPER", "E", exec_cmd("thunar"), { description = "File Manager" })
+unbind("SUPER", "Q")
+LUA
+
+  # Seed system_keybinds.lua
+  cat >"$SYS/system_keybinds.lua" <<'LUA'
+bind("SUPER", "C", exec_cmd("google-chrome"), { description = "Browser" })
+bind("SUPER", "Q", dispatch("killactive"), { description = "Close Window" })
+LUA
+
+  # Seed the UserConfigs files the settings engine writes into.
+  cat >"$UC/user_settings.lua" <<'LUA'
+-- User settings overrides template.
+-- Add your personal hl.config(...) values here.
+
+hl.config({
+  input = {
+    kb_layout = "us",
+    repeat_rate = 50,
+  },
+})
+LUA
+  cat >"$UC/user_decorations.lua" <<'LUA'
+-- User decorations overrides.
+hl.config({
+  decoration = {
+    rounding = 10,
+  },
+})
+LUA
+  cat >"$UC/user_animations.lua" <<'LUA'
+-- User animations overrides.
+LUA
+  cat >"$UC/user_defaults.lua" <<'LUA'
+-- User defaults overrides template.
+KOOLDOTS_DEFAULTS = KOOLDOTS_DEFAULTS or {}
+LUA
+
+  # Seed user_window_rules.lua
+  cat >"$UC/user_window_rules.lua" <<'LUA'
+apply_window_rule({
+  name = "test-float-pavu",
+  match = { class = "^(pavucontrol)$" },
+  float = true,
+  center = true,
+  size = "600 400",
+})
+LUA
+
+  # Seed user_startup.lua
+  cat >"$UC/user_startup.lua" <<'LUA'
+local startup_commands = {
+  "blueman-applet",
+  -- "kdeconnect-app",
+  "nm-applet --indicator",
+}
+
+local function run_startup_commands()
+  for _, cmd in ipairs(startup_commands) do
+    exec_once(cmd)
+  end
+end
+LUA
+
+  # Seed the shipped defaults the settings engine reads from lua/.
+  mkdir -p "$HYPR/lua"
+  cat >"$HYPR/lua/settings.lua" <<'LUA'
+hl.config({
+  input = {
+    kb_layout = "us",
+    repeat_rate = 50,
+  },
+})
+hl.config({
+  misc = {
+    vrr = 0,
+  },
+})
+LUA
+  cat >"$HYPR/lua/decorations.lua" <<'LUA'
+hl.config({
+  decoration = {
+    rounding = 10,
+    blur = {
+      size = 6,
+    },
+  },
+})
+LUA
+  cat >"$HYPR/lua/animations.lua" <<'LUA'
+hl.config({
+  animations = {
+    enabled = true,
+  },
+})
+LUA
+}
+
+# Every path the engine reads is set explicitly, so the suite cannot be
+# influenced by KOOLDOTS_* values left in the caller's environment.
+run_engine() {
+  env KOOLDOTS_HYPR_DIR="$HYPR" \
+      KOOLDOTS_USER_CONFIGS="$UC" \
+      KOOLDOTS_SYSTEM_CONFIGS="$SYS" \
+      KOOLDOTS_WAYBAR_DIR="$HYPR/waybar" \
+      KOOLDOTS_SCRIPTS_DIR="$SCRIPT_DIR" \
+      KOOLDOTS_ENGINE_PY="$SCRIPT_DIR/KoolSettingsEngine.py" \
+      KOOLDOTS_BACKUP_DIR="$STATE/hypr/backups" \
+      KOOLDOTS_ERROR_LOG="$STATE/hypr/kooldots-settings-errors.log" \
+      XDG_STATE_HOME="$STATE" \
+      bash "$ENGINE" "$@"
+}
+
+# --- 1. System Info -----------------------------------------------------------
+seed_test_env
+
+it "reports system info as valid JSON"
+info_json=$(run_engine get-info)
+assert_contains "$info_json" '"dots_version":' "dots_version missing"
+assert_contains "$info_json" '"hyprland_version":' "hyprland_version missing"
+assert_contains "$info_json" '"distro":' "distro missing" && pass_msg
+
+it "reports the distro identity and the logo glyph for the Home screen"
+assert_contains "$info_json" '"distro_id":' "distro_id missing"
+assert_contains "$info_json" '"distro_icon":' "distro_icon missing"
+assert_contains "$info_json" '\uf3' "distro_icon should be a Nerd Font linux glyph" && pass_msg
+
+# --- 2. Keybindings Listing & Source Tagging ----------------------------------
+it "lists keybinds and accurately tags User vs System sources"
+kb_json=$(run_engine list-keybinds)
+assert_contains "$kb_json" '"chord": "SUPER+Return"' "SUPER+Return missing"
+assert_contains "$kb_json" '"source": "user"' "user source missing"
+assert_contains "$kb_json" '"chord": "SUPER+C"' "SUPER+C missing"
+assert_contains "$kb_json" '"source": "system"' "system source missing" && pass_msg
+
+it "identifies unbind calls in UserConfigs"
+assert_contains "$kb_json" '"is_unbind": true' "unbind record missing" && pass_msg
+
+# --- 3. Keybind Validation (Syntax & Duplicates) ------------------------------
+it "passes validation on clean user_keybinds.lua"
+val_clean=$(run_engine validate-keybinds)
+assert_contains "$val_clean" '"valid": true' "clean file should be valid" && pass_msg
+
+it "detects duplicate key combinations in user_keybinds.lua"
+cat >>"$UC/user_keybinds.lua" <<'LUA'
+bind("SUPER", "Return", exec_cmd("ghostty"), { description = "Duplicate" })
+LUA
+val_dup=$(run_engine validate-keybinds)
+assert_contains "$val_dup" '"valid": false' "duplicate should be invalid"
+assert_contains "$val_dup" 'Duplicate key combinations' "duplicate error missing" && pass_msg
+
+it "detects syntax errors in user_keybinds.lua"
+cat >"$UC/user_keybinds.lua" <<'LUA'
+bind("SUPER", "Return", BROKEN SYNTAX {{{
+LUA
+val_syn=$(run_engine validate-keybinds || true)
+assert_contains "$val_syn" '"valid": false' "syntax error should be invalid" && pass_msg
+
+# --- 4. Window Rules Listing --------------------------------------------------
+seed_test_env
+
+it "lists window rules from UserConfigs"
+rules_json=$(run_engine list-rules)
+assert_contains "$rules_json" '"name": "test-float-pavu"' "rule name missing"
+assert_contains "$rules_json" '"source": "user"' "user source missing"
+assert_contains "$rules_json" '"float": true' "float action missing" && pass_msg
+
+# --- 5. Startup Commands Listing ----------------------------------------------
+it "lists startup commands with enabled status"
+startup_json=$(run_engine list-startup)
+assert_contains "$startup_json" '"command": "blueman-applet", "enabled": true' "blueman enabled missing"
+assert_contains "$startup_json" '"command": "kdeconnect-app", "enabled": false' "kdeconnect disabled missing" && pass_msg
+
+# --- 6. Backup & Revert -------------------------------------------------------
+seed_test_env
+
+it "creates backups and reverts file to pre-edit state"
+target="$UC/user_keybinds.lua"
+orig_content=$(cat "$target")
+
+# Make an edit via apply-keybind
+run_engine apply-keybind "SUPER ALT" "K" "exec" "pavucontrol" "Volume mixer" "" "" >/dev/null
+
+assert_contains "$target" 'SUPER ALT' "keybind was not added"
+assert_contains "$target" 'pavucontrol' "command was not added"
+
+# Revert
+revert_out=$(run_engine revert "$target")
+assert_contains "$revert_out" '"reverted": true' "revert failed"
+assert_eq "file restored to original content" "$orig_content" "$(cat "$target")"
+
+# --- 7. Error Log Recording & Copying -----------------------------------------
+it "records error log entries on failed operations"
+log_file="$STATE/hypr/kooldots-settings-errors.log"
+assert_contains "$log_file" 'syntax' "syntax step not logged in error log"
+assert_contains "$log_file" 'ENVIRONMENT: KoolDots' "environment context missing from error log" && pass_msg
+
+# --- 8. Edit File in Default Editor -------------------------------------------
+it "launches edit-file command with valid json output"
+edit_out=$(run_engine edit-file "$UC/user_keybinds.lua")
+assert_contains "$edit_out" '"edited": true' "edit-file failed"
+assert_contains "$edit_out" '"file":' "file missing in edit-file output" && pass_msg
+
+# --- 9. Waybar Visual Editor Backend ------------------------------------------
+seed_test_env
+
+it "lists waybar configs with active config identification"
+wb_configs=$(run_engine list-waybar-configs)
+assert_contains "$wb_configs" '"active_config": "TOP-Default"' "active config missing"
+assert_contains "$wb_configs" '"name": "TOP-Default"' "TOP-Default missing from configs list" && pass_msg
+
+it "parses waybar layout into left, center, right modules"
+wb_layout=$(run_engine get-waybar-layout "TOP-Default")
+assert_contains "$wb_layout" '"modules_left": ["hyprland/window"]' "left module missing"
+assert_contains "$wb_layout" '"modules_center": ["clock"]' "center module missing"
+assert_contains "$wb_layout" '"modules_right": ["tray", "pulseaudio"]' "right module missing"
+assert_contains "$wb_layout" '"suggested_clone": "[Custom-1]-TOP-Default"' "suggested clone wrong" && pass_msg
+
+it "clones waybar configs and increments custom clone number"
+clone1=$(run_engine clone-waybar-config "TOP-Default")
+assert_contains "$clone1" '"cloned": true' "clone 1 failed"
+assert_contains "$clone1" '"name": "[Custom-1]-TOP-Default"' "clone 1 name incorrect"
+
+clone2=$(run_engine clone-waybar-config "TOP-Default")
+assert_contains "$clone2" '"name": "[Custom-2]-TOP-Default"' "clone 2 increment failed"
+
+clone_from_clone=$(run_engine clone-waybar-config "[Custom-1]-TOP-Default")
+assert_contains "$clone_from_clone" '"name": "[Custom-3]-TOP-Default"' "cloning from clone failed to increment" && pass_msg
+
+it "saves waybar layout, validates syntax, and updates symlink"
+save_out=$(run_engine save-waybar-layout "[Custom-1]-TOP-Default" '["custom/menu"]' '["clock"]' '["tray"]')
+assert_contains "$save_out" '"saved": true' "save layout failed"
+assert_contains "$save_out" '"activated": true' "activation failed"
+assert_eq "symlink points to newly saved layout" "$HYPR/waybar/configs/[Custom-1]-TOP-Default" "$(readlink -f "$HYPR/waybar/config")" && pass_msg
+
+it "validates waybar syntax and catches invalid JSONC"
+clean_check=$(run_engine validate-waybar-syntax "$HYPR/waybar/configs/TOP-Default")
+assert_contains "$clean_check" '"valid": true' "clean config should be valid"
+
+bad_cfg="$HYPR/waybar/configs/broken-cfg"
+echo "{ broken: json," > "$bad_cfg"
+bad_check=$(run_engine validate-waybar-syntax "$bad_cfg" || true)
+assert_contains "$bad_check" '"valid": false' "invalid syntax should be rejected" && pass_msg
+
+# --- 10. Settings Model (defaults + overrides) --------------------------------
+seed_test_env
+
+it "reports every shipped default with its group and target file"
+settings_json=$(run_engine get-settings)
+assert_contains "$settings_json" '"key": "input.kb_layout"' "kb_layout missing"
+assert_contains "$settings_json" '"default": "us"' "kb_layout default missing"
+assert_contains "$settings_json" '"target": "user_settings.lua"' "target file missing"
+assert_contains "$settings_json" '"key": "decoration.blur.size"' "blur size missing"
+assert_contains "$settings_json" '"target": "user_decorations.lua"' "decorations target missing" && pass_msg
+
+it "marks an untouched setting as not overridden"
+assert_contains "$settings_json" '"overridden": false' "defaults should not read as overridden" && pass_msg
+
+it "applies a setting into a managed block and marks it overridden"
+apply_out=$(run_engine apply-settings '[{"target":"user_settings.lua","key":"input.kb_layout","value":"fr"}]')
+assert_contains "$apply_out" '"applied": true' "apply-settings failed"
+assert_contains "$UC/user_settings.lua" 'KOOLDOTS CONTROL CENTER (managed)' "managed block missing"
+assert_contains "$UC/user_settings.lua" 'kb_layout = "fr"' "value not written"
+
+settings_after=$(run_engine get-settings)
+assert_contains "$settings_after" '"value": "fr"' "override value missing"
+assert_contains "$settings_after" '"overridden": true' "override not flagged" && pass_msg
+
+it "is idempotent across repeated applies"
+before_apply=$(cat "$UC/user_settings.lua")
+run_engine apply-settings '[{"target":"user_settings.lua","key":"input.kb_layout","value":"fr"}]' >/dev/null
+assert_eq "file unchanged on a second identical apply" "$before_apply" "$(cat "$UC/user_settings.lua")" && pass_msg
+
+it "preserves hand-written content outside the managed block"
+assert_contains "$UC/user_settings.lua" 'User settings overrides template' "original header was lost" && pass_msg
+
+it "reset-setting removes the override and restores the shipped default"
+reset_out=$(run_engine reset-setting user_settings.lua input.kb_layout)
+assert_contains "$reset_out" '"applied": true' "reset-setting failed"
+settings_reset=$(run_engine get-settings)
+assert_contains "$settings_reset" '"value": "us"' "default not restored"
+if grep -q 'KOOLDOTS CONTROL CENTER' "$UC/user_settings.lua"; then
+  fail "the managed block should be dropped when it becomes empty"
+else
+  pass_msg
+fi
+
+it "rejects an invalid render without touching the target"
+seed_test_env
+stub="$WORK/stub-engine.py"
+cat >"$stub" <<PYEOF
+import json, os
+print(json.dumps({"files": [{"path": os.path.join(os.environ["KOOLDOTS_USER_CONFIGS"], "user_settings.lua"),
+                             "content": "hl.config({ input = { kb_layout = } })\n"}], "errors": []}))
+PYEOF
+before_bad=$(cat "$UC/user_settings.lua")
+bad_out=$(env KOOLDOTS_HYPR_DIR="$HYPR" KOOLDOTS_USER_CONFIGS="$UC" \
+              KOOLDOTS_BACKUP_DIR="$STATE/hypr/backups" \
+              KOOLDOTS_ERROR_LOG="$STATE/hypr/kooldots-settings-errors.log" \
+              KOOLDOTS_ENGINE_PY="$stub" bash "$ENGINE" apply-settings '[{"target":"user_settings.lua","key":"input.kb_layout","value":"fr"}]')
+assert_contains "$bad_out" '"applied": false' "invalid render should be rejected"
+assert_eq "target file untouched after a rejected render" "$before_bad" "$(cat "$UC/user_settings.lua")"
+
+it "logs the rejected render to the error log"
+assert_contains "$STATE/hypr/kooldots-settings-errors.log" 'lua_syntax' "rejected render not logged" && pass_msg
+
+# --- 11. Startup Persistence --------------------------------------------------
+it "apply-startup rewrites the startup table and preserves the rest of the file"
+seed_test_env
+startup_out=$(run_engine apply-startup '[{"command":"blueman-applet","enabled":true},{"command":"kdeconnect-app","enabled":false}]')
+assert_contains "$startup_out" '"applied": true' "apply-startup failed"
+assert_contains "$UC/user_startup.lua" '"blueman-applet",' "enabled entry missing"
+assert_contains "$UC/user_startup.lua" '-- "kdeconnect-app",' "disabled entry should be commented"
+assert_contains "$UC/user_startup.lua" 'exec_once' "the rest of the file was lost" && pass_msg
+
+it "round-trips the startup list through list-startup"
+startup_rt=$(run_engine list-startup)
+assert_contains "$startup_rt" '"command": "blueman-applet", "enabled": true' "blueman not enabled"
+assert_contains "$startup_rt" '"command": "kdeconnect-app", "enabled": false' "kdeconnect not disabled" && pass_msg
+
+# --- 12. Monitors & Toggles ---------------------------------------------------
+it "list-monitors returns a JSON array"
+monitors_json=$(run_engine list-monitors)
+assert_contains "$monitors_json" '[' "monitors should be a JSON array" && pass_msg
+
+it "get-toggles reports clock format and game mode state"
+toggles_json=$(run_engine get-toggles)
+assert_contains "$toggles_json" '"clock_format":' "clock_format missing"
+assert_contains "$toggles_json" '"game_mode":' "game_mode missing"
+assert_contains "$toggles_json" '"weather_units":' "weather_units missing" && pass_msg
+
+summary "test-control-center-engine"
