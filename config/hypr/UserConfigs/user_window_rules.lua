@@ -173,8 +173,20 @@ apply_window_rule({
   name = "workspace-zen",
   match = {
     class = "^(zen-alpha|zen|app.zen_browser.zen)$",
+    initial_title = "negative:(.*Little Zen.*)",
   },
   workspace = 1,
+})
+
+apply_window_rule({
+  name = "float-little-zen",
+  match = {
+    class = "^(zen-alpha|zen|app.zen_browser.zen)$",
+    initial_title = "(.*Little Zen.*)",
+  },
+  float = true,
+  center = true,
+  size = "(monitor_w*0.45) (monitor_h*0.55)",
 })
 
 apply_window_rule({
