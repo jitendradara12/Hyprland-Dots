@@ -3,5 +3,21 @@
   "skills": {
     "paths": ["/home/sastauser/.agents/skills"]
   },
-  "plugin": ["opencode-wakatime"]
+  "plugin": [
+    "opencode-wakatime"
+  ],
+  "mcp": {
+    "servers": {
+      "browse": {
+        "type": "local",
+        "command": [
+          "/home/sastauser/.local/bin/browse",
+          "mcp"
+        ],
+        "environment": {
+          "OPENCODE_BROWSER_RUNTIME": "auto-update"
+        }
+      }
+    }
+  }
 }
