@@ -26,6 +26,38 @@ UC="$HYPR/UserConfigs"
 SYS="$HYPR/configs"
 STATE="$WORK/state"
 
+# edit-file launches the editor in the background on purpose, so a real editor
+# outlives the suite: one kitty + nvim pair per run, left running on the machine
+# against a $WORK path the EXIT trap has already deleted. The engine reads the
+# editor from KOOLDOTS_DEFAULTS.edit in user_defaults.lua, so the suite points
+# that at a stub which records its argument and exits. The stub is deliberately
+# not one of the TUI names the engine knows, which keeps the launch off
+# LaunchTerminal.sh and out of a terminal window entirely.
+EDITOR_STUB="$WORK/bin/kooldots-test-editor"
+EDITOR_LOG="$WORK/editor.log"
+mkdir -p "$WORK/bin"
+cat >"$EDITOR_STUB" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${KOOLDOTS_TEST_EDITOR_LOG:-/dev/null}"
+exit 0
+EOS
+chmod +x "$EDITOR_STUB"
+: >"$EDITOR_LOG"
+
+# Applying a layout restarts the bar, and that restart is backgrounded, so a real
+# WaybarStartup.sh --restart would tear down the bar on the machine running the
+# suite. The engine takes the script from KOOLDOTS_WAYBAR_STARTUP, so point it at
+# a stub that records its arguments and exits.
+WAYBAR_STUB="$WORK/bin/kooldots-test-waybar-startup"
+WAYBAR_LOG="$WORK/waybar-startup.log"
+cat >"$WAYBAR_STUB" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${KOOLDOTS_TEST_WAYBAR_LOG:-/dev/null}"
+exit 0
+EOS
+chmod +x "$WAYBAR_STUB"
+: >"$WAYBAR_LOG"
+
 seed_test_env() {
   rm -rf "$INST"
   mkdir -p "$UC" "$SYS" "$HYPR/waybar/configs" "$STATE/hypr"
@@ -81,6 +113,7 @@ LUA
   cat >"$UC/user_defaults.lua" <<'LUA'
 -- User defaults overrides template.
 KOOLDOTS_DEFAULTS = KOOLDOTS_DEFAULTS or {}
+KOOLDOTS_DEFAULTS.edit = "kooldots-test-editor"
 LUA
 
   # Seed user_window_rules.lua
@@ -144,9 +177,14 @@ LUA
 }
 
 # Every path the engine reads is set explicitly, so the suite cannot be
-# influenced by KOOLDOTS_* values left in the caller's environment.
+# influenced by KOOLDOTS_* values left in the caller's environment. PATH is
+# prefixed with the stub bin so edit-file resolves the stub and nothing else.
 run_engine() {
-  env KOOLDOTS_HYPR_DIR="$HYPR" \
+  env PATH="$WORK/bin:$PATH" \
+      KOOLDOTS_TEST_EDITOR_LOG="$EDITOR_LOG" \
+      KOOLDOTS_TEST_WAYBAR_LOG="$WAYBAR_LOG" \
+      KOOLDOTS_WAYBAR_STARTUP="$WAYBAR_STUB" \
+      KOOLDOTS_HYPR_DIR="$HYPR" \
       KOOLDOTS_USER_CONFIGS="$UC" \
       KOOLDOTS_SYSTEM_CONFIGS="$SYS" \
       KOOLDOTS_WAYBAR_DIR="$HYPR/waybar" \
@@ -248,6 +286,30 @@ edit_out=$(run_engine edit-file "$UC/user_keybinds.lua")
 assert_contains "$edit_out" '"edited": true' "edit-file failed"
 assert_contains "$edit_out" '"file":' "file missing in edit-file output" && pass_msg
 
+it "edit-file opens the editor configured in user_defaults.lua"
+assert_contains "$edit_out" '"editor": "kooldots-test-editor"' \
+  "the configured editor was not the one used" && pass_msg
+
+it "edit-file hands the target file to the editor"
+# The launch is backgrounded, so poll briefly for the stub's log instead of
+# assuming it was written before the engine returned.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ -s "$EDITOR_LOG" ] && break
+  sleep 0.2
+done
+assert_contains "$EDITOR_LOG" "$UC/user_keybinds.lua" \
+  "the editor was not handed the file" && pass_msg
+
+it "nothing this run launched is still alive"
+# The regression guard for the leak: no editor, terminal or engine process may
+# outlive the suite. $WORK is unique to this run, so a leftover from an earlier
+# run cannot be mistaken for one of ours.
+if pgrep -f "$WORK" >/dev/null 2>&1; then
+  fail "a process from this run is still running: $(pgrep -af "$WORK" | tr '\n' ';')"
+else
+  pass_msg
+fi
+
 # --- 9. Waybar Visual Editor Backend ------------------------------------------
 seed_test_env
 
@@ -279,6 +341,27 @@ save_out=$(run_engine save-waybar-layout "[Custom-1]-TOP-Default" '["custom/menu
 assert_contains "$save_out" '"saved": true' "save layout failed"
 assert_contains "$save_out" '"activated": true' "activation failed"
 assert_eq "symlink points to newly saved layout" "$HYPR/waybar/configs/[Custom-1]-TOP-Default" "$(readlink -f "$HYPR/waybar/config")" && pass_msg
+
+it "restarts waybar after an activated layout save"
+# The new layout is a different file behind the `config` symlink, so the bar has
+# to be restarted, not merely started: --restart is what takes the running bar
+# down first. The restart is backgrounded, so poll for the stub's log.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ -s "$WAYBAR_LOG" ] && break
+  sleep 0.2
+done
+assert_contains "$WAYBAR_LOG" '--restart' \
+  "waybar was not restarted after apply" && pass_msg
+
+it "leaves waybar alone when the save is not activated"
+: >"$WAYBAR_LOG"
+run_engine save-waybar-layout "TOP-Default" '["hyprland/window"]' '["clock"]' '["tray"]' false >/dev/null
+sleep 0.5
+if [ -s "$WAYBAR_LOG" ]; then
+  fail "waybar was restarted for a save that was not activated"
+else
+  pass_msg
+fi
 
 it "validates waybar syntax and catches invalid JSONC"
 clean_check=$(run_engine validate-waybar-syntax "$HYPR/waybar/configs/TOP-Default")
