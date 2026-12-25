@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 INTERFACE="wlp0s20f3"
 NEXTDNS="45.90.28.0#e5d374.dns.nextdns.io"
 MYID="e5d374" # Using your ID for the check

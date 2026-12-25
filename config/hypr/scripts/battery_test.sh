@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 battery_level=`acpi | grep -oP '(?<=, )\d+(?=%)'`
 
