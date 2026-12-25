@@ -233,3 +233,7 @@ Copy-Logs/
 *_LOCAL_[0-9]*
 *_REMOTE_[0-9]*
 *_BASE_[0-9]*
+
+# Home Manager symlink and generated Wallust palette
+/config/yazi/yazi.toml
+/config/btop/themes/wallust.theme
