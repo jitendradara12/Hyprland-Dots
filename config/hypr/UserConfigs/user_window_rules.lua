@@ -190,6 +190,15 @@ apply_window_rule({
 })
 
 apply_window_rule({
+  name = "float-zen-settings",
+  match = {
+    initial_class = "^app[.]zen_browser[.]zen$",
+    initial_title = "^Settings$",
+  },
+  float = true,
+})
+
+apply_window_rule({
   name = "float-little-zen",
   match = {
     class = "^(zen-alpha|zen|app.zen_browser.zen)$",
