@@ -65,12 +65,5 @@
     "light": "One Light",
     "dark": "Ayu Dark",
   },
-  "context_servers": {
-    "browse": {
-      "command": "/home/sastauser/.local/bin/browse",
-      "args": [
-        "mcp"
-      ]
-    }
-  },
+  "context_servers": {},
 }
