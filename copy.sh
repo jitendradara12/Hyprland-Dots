@@ -191,32 +191,64 @@ if ! declare -f capture_runtime_personal_state >/dev/null 2>&1; then
     local log="${1:-/dev/null}"
     local cfg_home="${XDG_CONFIG_HOME:-$HOME/.config}"
     local cache_home="${XDG_CACHE_HOME:-$HOME/.cache}"
-    local rofi_link="$cfg_home/hypr/rofi/.current_wallpaper"
-    local legacy_rofi_link="$cfg_home/rofi/.current_wallpaper"
-    local wallpaper_current="$cfg_home/hypr/wallpaper_effects/.wallpaper_current"
+    local rofi_dir="$cfg_home/hypr/rofi"
+    local legacy_rofi_dir="$cfg_home/rofi"
+    local effects_dir="$cfg_home/hypr/wallpaper_effects"
+    local legacy_rofi_link="$legacy_rofi_dir/.current_wallpaper"
+    local wallpaper_current="$effects_dir/.wallpaper_current"
     local state_dir="$cache_home/kooldots-copy"
+    local state_run="$state_dir/personal-$$"
     local state_file="$state_dir/wallpaper-current-$$"
-    local resolved=""
+    local resolved="" link target
 
     mkdir -p "$state_dir"
+    rm -rf "$state_run"
+    mkdir -p "$state_run/rofi" "$state_run/legacy-rofi" "$state_run/wallpaper_effects"
 
+    KOOLDOTS_RUNTIME_PERSONAL_STATE_DIR="$state_run"
     KOOLDOTS_RUNTIME_WALLPAPER_STATE_FILE="$state_file"
     KOOLDOTS_RUNTIME_WALLPAPER_SOURCE=""
     KOOLDOTS_RUNTIME_INITIAL_STARTUP_MARKER=0
-    export KOOLDOTS_RUNTIME_WALLPAPER_STATE_FILE KOOLDOTS_RUNTIME_WALLPAPER_SOURCE KOOLDOTS_RUNTIME_INITIAL_STARTUP_MARKER
+    export KOOLDOTS_RUNTIME_PERSONAL_STATE_DIR KOOLDOTS_RUNTIME_WALLPAPER_STATE_FILE KOOLDOTS_RUNTIME_WALLPAPER_SOURCE KOOLDOTS_RUNTIME_INITIAL_STARTUP_MARKER
 
     if [ -f "$cfg_home/hypr/.initial_startup_done" ]; then
       KOOLDOTS_RUNTIME_INITIAL_STARTUP_MARKER=1
       export KOOLDOTS_RUNTIME_INITIAL_STARTUP_MARKER
     fi
 
-    if [ -L "$rofi_link" ]; then
-      resolved="$(readlink -f "$rofi_link" 2>/dev/null || true)"
-    elif [ -L "$legacy_rofi_link" ]; then
-      resolved="$(readlink -f "$legacy_rofi_link" 2>/dev/null || true)"
+    # Keep every wallpaper state file and symlink, including the per-monitor
+    # links the wallpaper carousel reads to find the active wallpaper path.
+    if [ -d "$effects_dir" ]; then
+      find "$effects_dir" -maxdepth 1 -name '.wallpaper*' -exec cp -a -t "$state_run/wallpaper_effects" {} + 2>/dev/null || true
+    fi
+    if [ -d "$rofi_dir" ]; then
+      find "$rofi_dir" -maxdepth 1 -name '.current_wallpaper*' -exec cp -a -t "$state_run/rofi" {} + 2>/dev/null || true
+    fi
+    if [ -d "$legacy_rofi_dir" ]; then
+      find "$legacy_rofi_dir" -maxdepth 1 -name '.current_wallpaper*' -exec cp -a -t "$state_run/legacy-rofi" {} + 2>/dev/null || true
     fi
 
-    if [ -n "$resolved" ] && [ -f "$resolved" ]; then
+    # Resolve the original wallpaper file. Prefer the focused and per-monitor
+    # links, so a link to a .wallpaper_current copy cannot win over the real
+    # file in the wallpaper list.
+    if [ -d "$rofi_dir" ]; then
+      for link in "$rofi_dir/.current_wallpaper_focused" "$rofi_dir"/.current_wallpaper_* "$rofi_dir/.current_wallpaper"; do
+        [ -L "$link" ] || continue
+        target="$(readlink -f "$link" 2>/dev/null || true)"
+        if [ -n "$target" ] && [ -f "$target" ]; then
+          resolved="$target"
+          break
+        fi
+      done
+    fi
+    if [ -z "$resolved" ] && [ -L "$legacy_rofi_link" ]; then
+      target="$(readlink -f "$legacy_rofi_link" 2>/dev/null || true)"
+      if [ -n "$target" ] && [ -f "$target" ]; then
+        resolved="$target"
+      fi
+    fi
+
+    if [ -n "$resolved" ]; then
       cp -f "$resolved" "$state_file" 2>/dev/null || true
       KOOLDOTS_RUNTIME_WALLPAPER_SOURCE="$resolved"
       export KOOLDOTS_RUNTIME_WALLPAPER_SOURCE
@@ -320,37 +352,77 @@ if ! declare -f restore_runtime_personal_state >/dev/null 2>&1; then
   restore_runtime_personal_state() {
     local log="${1:-/dev/null}"
     local cfg_home="${XDG_CONFIG_HOME:-$HOME/.config}"
-    local wallpaper_current="$cfg_home/hypr/wallpaper_effects/.wallpaper_current"
-    local rofi_link="$cfg_home/hypr/rofi/.current_wallpaper"
+    local rofi_dir="$cfg_home/hypr/rofi"
+    local legacy_rofi_dir="$cfg_home/rofi"
+    local effects_dir="$cfg_home/hypr/wallpaper_effects"
+    local wallpaper_current="$effects_dir/.wallpaper_current"
+    local rofi_link="$rofi_dir/.current_wallpaper"
+    local focused_link="$rofi_dir/.current_wallpaper_focused"
+    local state_dir="${KOOLDOTS_RUNTIME_PERSONAL_STATE_DIR:-}"
     local state_file="${KOOLDOTS_RUNTIME_WALLPAPER_STATE_FILE:-}"
     local source_path="${KOOLDOTS_RUNTIME_WALLPAPER_SOURCE:-}"
+    local item base link target copy monitor
 
     if [ "${KOOLDOTS_RUNTIME_INITIAL_STARTUP_MARKER:-0}" -eq 1 ]; then
       mkdir -p "$cfg_home/hypr"
       touch "$cfg_home/hypr/.initial_startup_done" 2>/dev/null || true
     fi
 
-    if [ -n "$state_file" ] && [ -f "$state_file" ]; then
-      mkdir -p "$(dirname "$wallpaper_current")" "$(dirname "$rofi_link")"
-      cp -f "$state_file" "$wallpaper_current" 2>/dev/null || true
+    mkdir -p "$rofi_dir" "$effects_dir"
 
-      if [ -n "$source_path" ] && [ -f "$source_path" ]; then
-        ln -snf "$source_path" "$rofi_link" 2>/dev/null || true
-        echo "${INFO} Runtime wallpaper source restored from: $source_path" 2>&1 | tee -a "$log"
-      else
-        ln -snf "$wallpaper_current" "$rofi_link" 2>/dev/null || true
-        echo "${INFO} Runtime wallpaper source restored from: $wallpaper_current" 2>&1 | tee -a "$log"
-      fi
+    _kooldots_restore_state_dir() {
+      local src="$1" dst="$2"
+      [ -d "$src" ] || return 0
+      mkdir -p "$dst"
+      while IFS= read -r -d '' item; do
+        base="$(basename "$item")"
+        rm -f "$dst/$base"
+        cp -a "$item" "$dst/$base" 2>/dev/null || true
+      done < <(find "$src" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+    }
 
-      echo "${OK} Restored runtime wallpaper state after copy." 2>&1 | tee -a "$log"
-      rm -f "$state_file" 2>/dev/null || true
+    if [ -n "$state_dir" ] && [ -d "$state_dir" ]; then
+      _kooldots_restore_state_dir "$state_dir/wallpaper_effects" "$effects_dir"
+      _kooldots_restore_state_dir "$state_dir/rofi" "$rofi_dir"
+      _kooldots_restore_state_dir "$state_dir/legacy-rofi" "$legacy_rofi_dir"
     fi
 
-    if [ -L "$rofi_link" ]; then
-      local resolved_link=""
-      resolved_link="$(readlink -f "$rofi_link" 2>/dev/null || true)"
-      if [ -z "$resolved_link" ] || [ ! -f "$resolved_link" ]; then
+    if [ -n "$state_file" ] && [ -f "$state_file" ]; then
+      cp -f "$state_file" "$wallpaper_current" 2>/dev/null || true
+    fi
+
+    if [ -n "$source_path" ] && [ -f "$source_path" ]; then
+      # Keep .wallpaper_current in sync and point the links at the original
+      # image, so the carousel can match it to a wallpaper in its list.
+      cp -f "$source_path" "$wallpaper_current" 2>/dev/null || true
+      for link in "$rofi_link" "$focused_link"; do
+        target=""
+        [ -L "$link" ] && target="$(readlink -f "$link" 2>/dev/null || true)"
+        if [ "$target" != "$source_path" ]; then
+          rm -f "$link"
+          ln -snf "$source_path" "$link" 2>/dev/null || true
+        fi
+      done
+      # Recreate a missing per-monitor link from the original path when its
+      # state copy survived, instead of leaving the focused-monitor lookup to
+      # return an internal .wallpaper_current_<monitor> file.
+      for copy in "$effects_dir"/.wallpaper_current_*; do
+        [ -f "$copy" ] || continue
+        monitor="${copy##*/.wallpaper_current_}"
+        link="$rofi_dir/.current_wallpaper_$monitor"
+        target=""
+        [ -L "$link" ] && target="$(readlink -f "$link" 2>/dev/null || true)"
+        if [ -z "$target" ] || [ ! -f "$target" ]; then
+          rm -f "$link"
+          ln -snf "$source_path" "$link" 2>/dev/null || true
+        fi
+      done
+      echo "${INFO} Runtime wallpaper source restored from: $source_path" 2>&1 | tee -a "$log"
+    elif [ -L "$rofi_link" ]; then
+      target="$(readlink -f "$rofi_link" 2>/dev/null || true)"
+      if [ -z "$target" ] || [ ! -f "$target" ]; then
         if [ -f "$wallpaper_current" ]; then
+          rm -f "$rofi_link"
           ln -snf "$wallpaper_current" "$rofi_link" 2>/dev/null || true
           echo "${NOTE} Repaired broken rofi wallpaper link to wallpaper_current fallback." 2>&1 | tee -a "$log"
         fi
@@ -359,6 +431,12 @@ if ! declare -f restore_runtime_personal_state >/dev/null 2>&1; then
       ln -snf "$wallpaper_current" "$rofi_link" 2>/dev/null || true
       echo "${NOTE} Initialized rofi wallpaper link from wallpaper_current fallback." 2>&1 | tee -a "$log"
     fi
+
+    if [ -n "$state_dir" ] || [ -n "$state_file" ]; then
+      echo "${OK} Restored runtime wallpaper state after copy." 2>&1 | tee -a "$log"
+    fi
+    [ -n "$state_dir" ] && rm -rf "$state_dir" 2>/dev/null || true
+    [ -n "$state_file" ] && rm -f "$state_file" 2>/dev/null || true
   }
 fi
 
@@ -550,12 +628,14 @@ prepare_fresh_install_hypr() {
 }
 print_usage() {
   cat <<'EOF'
-Usage: copy.sh [--upgrade] [--express-upgrade] [--layout-tracker] [--help]
+Usage: copy.sh [--upgrade] [--express-upgrade] [--layout-tracker] [--autorotate] [--no-autorotate] [--help]
 
 Options:
   --upgrade           Run the script in upgrade mode (can still prompt for express).
   --express-upgrade   Upgrade with express behavior (no restore prompts, trims backups).
   --layout-tracker    Enable the per-window layout tracker as a user service (asked about on install).
+  --autorotate        Enable screen auto-rotation for convertibles/tablets without asking.
+  --no-autorotate     Do not enable it and do not ask. Default: on for a Lenovo Yoga, otherwise asked (default No).
   --tty               Force basic TTY prompts (no whiptail menu).
   -h, --help          Show this help message and exit.
 EOF
@@ -565,6 +645,7 @@ UPGRADE_MODE=0
 EXPRESS_MODE=0
 MIGRATE_HYPR_TO_LUA=0
 LAYOUT_TRACKER=0
+AUTOROTATE=""
 RUN_MODE=""
 
 while [[ $# -gt 0 ]]; do
@@ -580,6 +661,12 @@ while [[ $# -gt 0 ]]; do
     ;;
   --layout-tracker)
     LAYOUT_TRACKER=1
+    ;;
+  --autorotate)
+    AUTOROTATE=1
+    ;;
+  --no-autorotate)
+    AUTOROTATE=0
     ;;
   --tty)
     COPY_TUI_BACKEND="basic"
@@ -1156,6 +1243,23 @@ fi
 
 printf "\n%.0s" {1..1}
 
+# Luciole watches ~/.config/luciole for palette changes. Wallust writes a real
+# file there; a symlink to ~/.config/hypr would send no event to that folder,
+# so open windows would only update after a restart. Seed the real file once.
+LUCIOLE_CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/luciole"
+LUCIOLE_COLORS_HOST="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/luciole/colors.toml"
+if [ -f "$LUCIOLE_COLORS_HOST" ]; then
+  mkdir -p "$LUCIOLE_CFG_DIR"
+  if [ -L "$LUCIOLE_CFG_DIR/colors.toml" ]; then
+    rm -f "$LUCIOLE_CFG_DIR/colors.toml"
+  fi
+  if [ ! -e "$LUCIOLE_CFG_DIR/colors.toml" ]; then
+    cp -f "$LUCIOLE_COLORS_HOST" "$LUCIOLE_CFG_DIR/colors.toml"
+  else
+    echo "${NOTE} Existing ${YELLOW}$LUCIOLE_CFG_DIR/colors.toml${RESET} kept." | tee -a "$LOG"
+  fi
+fi
+
 # wallpaper stuff
 PICTURES_DIR="$(xdg-user-dir PICTURES 2>/dev/null || echo "$HOME/Pictures")"
 mkdir -p "$PICTURES_DIR/wallpapers"
@@ -1199,6 +1303,9 @@ fi
 
 # Optional layout tracker service (the unit was copied above, it is only enabled on request)
 prompt_layout_tracker "$LOG"
+
+# Optional screen auto-rotation (convertibles/tablets): on for a Lenovo Yoga, otherwise asked, default No
+prompt_autorotate "$LOG"
 
 chassis_type=$(detect_waybar_config)
 if [ "$chassis_type" = "desktop" ]; then

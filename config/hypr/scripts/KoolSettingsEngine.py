@@ -19,6 +19,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -29,6 +30,10 @@ TARGET_SETTINGS = "user_settings.lua"
 TARGET_DECORATIONS = "user_decorations.lua"
 TARGET_ANIMATIONS = "user_animations.lua"
 TARGET_DEFAULTS = "user_defaults.lua"
+# The environment file is deliberately not in TARGETS: that list drives the
+# hl.config({...}) merge and its managed-block renderer, and an env file holds
+# one hl.env(...) statement per variable instead.
+TARGET_ENV = "user_env.lua"
 
 TARGETS = [TARGET_SETTINGS, TARGET_DECORATIONS, TARGET_ANIMATIONS, TARGET_DEFAULTS]
 
@@ -317,10 +322,12 @@ def parse_defaults_assignments(path):
         text = strip_comments(f.read())
     for m in re.finditer(r"KOOLDOTS_DEFAULTS\.([A-Za-z0-9_]+)\s*=\s*(.+)", text):
         key = m.group(1)
+        if key == "Search_Engine":
+            key = "search_engine"
         raw = m.group(2).strip().rstrip(";").strip()
         value = _literal(raw)
         if value is not None:
-            out[key] = value
+            out["KOOLDOTS_DEFAULTS." + key] = value
     return out
 
 
@@ -371,10 +378,13 @@ GROUP_TITLES = {
     "layout": ("Layouts", "󰕰"),
     "misc": ("Misc & Advanced", "󰒓"),
     "defaults": ("Default Applications", "󰊢"),
+    "env": ("Environment", "\uf489"),
 }
 
+# `env` carries no rows in the settings model; the Control Center draws it from
+# env-list. It is listed here so it lands in the sidebar with the other groups.
 GROUP_ORDER = ["input", "touchpad", "gestures", "decorations", "wobble",
-               "animations", "layout", "misc", "defaults"]
+               "animations", "layout", "misc", "defaults", "env"]
 
 ENUMS = {
     "general.layout": ["dwindle", "master", "scrolling", "monocle"],
@@ -455,6 +465,62 @@ EXTRA_DEFAULTS = {
     "KOOLDOTS_DEFAULTS.search_engine": "https://www.google.com/search?q={}",
 }
 
+
+def parse_env_assignments(path, names):
+    """Return literal `hl.env("NAME", "value")` entries for the given names."""
+    out = {}
+    if not os.path.isfile(path):
+        return out
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        text = strip_comments(f.read())
+    for m in re.finditer(
+            r"hl\.env\(\s*[\"']([A-Za-z0-9_]+)[\"']\s*,\s*[\"']([^\"']*)[\"']", text):
+        if m.group(1) in names:
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def env_file_defaults():
+    """EDITOR/VISUAL configured in system_env.lua and user_env.lua."""
+    values = {}
+    system_env = os.path.join(hypr_dir(), "configs", "system_env.lua")
+    user_env = target_path("user_env.lua")
+    for path in (system_env, user_env):
+        values.update(parse_env_assignments(path, ("EDITOR", "VISUAL")))
+    return values
+
+
+def default_editor():
+    """Installed fallback editor, matching Quick Settings and edit-file."""
+    for name in ("nvim", "vim", "nano"):
+        if shutil.which(name):
+            return name
+    return "nano"
+
+
+def extra_defaults():
+    """Shipped defaults, with editor choices resolved from the environment.
+
+    The order matches the rest of the dotfiles: user_defaults.lua overrides
+    user_env.lua, which overrides system_env.lua, which overrides the session
+    environment. When none names an editor, use the first installed one.
+    """
+    defaults = dict(EXTRA_DEFAULTS)
+    env_values = env_file_defaults()
+    if "EDITOR" in env_values:
+        edit = env_values["EDITOR"]
+    else:
+        edit = os.environ.get("EDITOR", "")
+    if "VISUAL" in env_values:
+        visual = env_values["VISUAL"]
+    else:
+        visual = os.environ.get("VISUAL", "")
+    edit = edit.strip() or default_editor()
+    defaults["KOOLDOTS_DEFAULTS.edit"] = edit
+    defaults["KOOLDOTS_DEFAULTS.visual"] = visual.strip() or edit
+    return defaults
+
+
 LABELS = {
     "input.kb_layout": "Keyboard Layout(s)",
     "input.kb_variant": "Keyboard Variant",
@@ -531,6 +597,8 @@ LABELS = {
     "scrolling.fullscreen_on_one_column": "Fullscreen On One Column",
     "scrolling.direction": "Scroll Direction",
     "scrolling.follow_focus": "Follow Focus",
+    "ecosystem.no_update_news": "Hide Update News Banner",
+    "ecosystem.no_donation_nag": "Hide Support Request",
     "misc.disable_hyprland_logo": "Disable Hyprland Logo",
     "misc.disable_splash_rendering": "Disable Splash Rendering",
     "misc.vrr": "Variable Refresh Rate",
@@ -649,7 +717,7 @@ def load_settings():
     defaults.update(parse_config_file(defaults_path("settings.lua")))
     defaults.update(parse_config_file(defaults_path("decorations.lua")))
     defaults.update(parse_config_file(defaults_path("animations.lua")))
-    for key, value in EXTRA_DEFAULTS.items():
+    for key, value in extra_defaults().items():
         defaults.setdefault(key, value)
 
     user = {}
@@ -751,9 +819,12 @@ def load_managed_overrides():
 def _parse_defaults_literal(block):
     out = {}
     for m in re.finditer(r"KOOLDOTS_DEFAULTS\.([A-Za-z0-9_]+)\s*=\s*(.+)", block):
+        key = m.group(1)
+        if key == "Search_Engine":
+            key = "search_engine"
         value = _literal(m.group(2).strip().rstrip(";").strip())
         if value is not None:
-            out["KOOLDOTS_DEFAULTS." + m.group(1)] = value
+            out["KOOLDOTS_DEFAULTS." + key] = value
     return out
 
 
@@ -859,7 +930,7 @@ def cmd_apply(changes_json):
     defaults.update(parse_config_file(defaults_path("settings.lua")))
     defaults.update(parse_config_file(defaults_path("decorations.lua")))
     defaults.update(parse_config_file(defaults_path("animations.lua")))
-    for key, value in EXTRA_DEFAULTS.items():
+    for key, value in extra_defaults().items():
         defaults.setdefault(key, value)
 
     per_target = {name: dict(_overrides_for_target(name)) for name in TARGETS}
@@ -965,6 +1036,270 @@ def cmd_startup_render(commands_json):
     new_body = "\n" + "\n".join(lines) + ("\n" if lines else "")
     new_text = text[:m.end()] + new_body + text[end - 1:]
     return {"files": [{"path": path, "content": new_text}], "errors": []}
+
+
+# ------------------------------------------------------------------------------
+# Environment variables (UserConfigs/user_env.lua)
+# ------------------------------------------------------------------------------
+# The shipped values live in lua/env.lua, which configs/system_env.lua loads.
+# user_overrides.lua loads the user file last, so its values win.
+#
+# Unlike an hl.config({...}) option, a variable is one statement and its "off"
+# state is that statement being commented out. That is the convention
+# WaybarFont.sh and copy.sh already write when they clear an override, so the
+# managed block keeps matching their patterns and they keep working.
+#
+# A commented hl.env(...) line outside the managed block is documentation - the
+# shipped template's examples - and never an entry. Folding those into the block
+# would delete the file's own examples.
+
+ENV_READONLY = ("DOTS_VERSION",)
+
+_ENV_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_ENV_CALL_RE = re.compile(
+    r"hl\.env\s*\(\s*[\"'](" + _ENV_NAME + r")[\"']\s*,\s*(.*?)\)\s*;?\s*$")
+
+
+def _unescape_lua(text):
+    out = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and i + 1 < len(text):
+            nxt = text[i + 1]
+            out.append({"n": "\n", "t": "\t", "r": "\r"}.get(nxt, nxt))
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _string_literal(raw):
+    m = re.match(r'^"((?:[^"\\]|\\.)*)"$', raw) or re.match(r"^'((?:[^'\\]|\\.)*)'$", raw)
+    return _unescape_lua(m.group(1)) if m else None
+
+
+def _env_line_entry(line):
+    """One hl.env(...) statement, or None. A commented line is enabled: False.
+
+    A value that is an expression rather than a literal - lua/env.lua builds
+    KITTY_CONFIG_DIRECTORY from XDG_CONFIG_HOME - is reported with literal: False
+    and its raw text, because this parser never runs Lua. Those lines are never
+    rewritten.
+    """
+    stripped = line.strip()
+    if not stripped:
+        return None
+    enabled = True
+    if stripped.startswith("--"):
+        enabled = False
+        stripped = stripped[2:].lstrip()
+    m = _ENV_CALL_RE.match(stripped)
+    if not m:
+        return None
+    raw = m.group(2).strip()
+    literal = _string_literal(raw)
+    if literal is None:
+        return {"name": m.group(1), "value": raw, "enabled": enabled, "literal": False}
+    return {"name": m.group(1), "value": literal, "enabled": enabled, "literal": True}
+
+
+def _env_entries(text, include_commented):
+    out = []
+    for line in text.split("\n"):
+        entry = _env_line_entry(line)
+        if entry is None:
+            continue
+        if not entry["enabled"] and not include_commented:
+            continue
+        out.append(entry)
+    return out
+
+
+def strip_env_statements(text):
+    """Drop the active hl.env(...) lines that have moved into the block.
+
+    Only literal statements are dropped. A computed one stays exactly where it
+    is, or folding it would turn hl.env("X", someVar) into a string.
+    """
+    keep = []
+    for line in text.split("\n"):
+        entry = _env_line_entry(line)
+        if entry is not None and entry["enabled"] and entry["literal"]:
+            continue
+        keep.append(line)
+    return "\n".join(keep)
+
+
+def system_env_defaults():
+    """Ordered {name: {"value", "literal"}} from the shipped env files."""
+    out = {}
+    paths = (defaults_path("env.lua"),
+             os.path.join(hypr_dir(), "configs", "system_env.lua"))
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+            for entry in _env_entries(handle.read(), include_commented=False):
+                out[entry["name"]] = {"value": entry["value"], "literal": entry["literal"]}
+    return out
+
+
+def user_env_entries():
+    """Entries the user file owns: its active statements, then the block.
+
+    The block is last in the file, so a name in both is the block's.
+    """
+    path = target_path(TARGET_ENV)
+    if not os.path.isfile(path):
+        return []
+    with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+        content = handle.read()
+    merged = {}
+    for entry in _env_entries(strip_managed_block(content), include_commented=False):
+        merged[entry["name"]] = entry
+    for entry in _env_entries(extract_managed_block(content), include_commented=True):
+        merged[entry["name"]] = entry
+    return list(merged.values())
+
+
+def cmd_env_list():
+    """Every variable in effect, merged by name: shipped value then user value."""
+    rows = []
+    index = {}
+
+    for name, info in system_env_defaults().items():
+        row = {
+            "name": name,
+            "value": info["value"],
+            "default": info["value"],
+            "has_default": True,
+            "enabled": True,
+            "source": "system",
+            "overridden": False,
+            "readonly": name in ENV_READONLY or not info["literal"],
+            "literal": info["literal"],
+        }
+        index[name] = row
+        rows.append(row)
+
+    for entry in user_env_entries():
+        name = entry["name"]
+        # A hand-written statement whose value is an expression stays read-only:
+        # the parser cannot rewrite it without turning it into a string.
+        locked = name in ENV_READONLY or not entry["literal"]
+        row = index.get(name)
+        if row is None:
+            row = {
+                "name": name,
+                "value": entry["value"],
+                "default": "",
+                "has_default": False,
+                "enabled": entry["enabled"],
+                "source": "user",
+                "overridden": entry["enabled"],
+                "readonly": locked,
+                "literal": entry["literal"],
+            }
+            index[name] = row
+            rows.append(row)
+        else:
+            row["value"] = entry["value"]
+            row["enabled"] = entry["enabled"]
+            row["source"] = "user"
+            row["literal"] = entry["literal"]
+            row["readonly"] = locked
+            row["overridden"] = entry["enabled"] and entry["value"] != row["default"]
+
+    return {
+        "entries": rows,
+        "user_file": target_path(TARGET_ENV),
+        "system_files": [defaults_path("env.lua"),
+                         os.path.join(hypr_dir(), "configs", "system_env.lua")],
+    }
+
+
+def render_env_block(entries):
+    if not entries:
+        return ""
+    lines = [MANAGED_START,
+             "-- Edited from the KoolDots Control Center.",
+             "-- Values here override the shipped defaults in lua/env.lua.",
+             "-- Comment a line out to fall back to the shipped value."]
+    for entry in entries:
+        statement = "hl.env(%s, %s)" % (lua_value(entry["name"]), lua_value(entry["value"]))
+        lines.append(statement if entry.get("enabled", True) else "-- " + statement)
+    lines.append(MANAGED_END)
+    return "\n".join(lines) + "\n"
+
+
+def render_env_target(content, entries):
+    body = strip_env_statements(strip_managed_block(content)).strip("\n")
+    block = render_env_block(entries)
+    if not block:
+        return body + "\n" if body else ""
+    if body:
+        return body + "\n\n" + block
+    return block
+
+
+def cmd_env_render(payload_json):
+    try:
+        data = json.loads(payload_json)
+    except Exception as exc:
+        return {"files": [], "errors": ["Invalid environment payload: %s" % exc]}
+
+    if isinstance(data, dict):
+        entries = data.get("entries") or []
+        known = set(data.get("known") or [])
+    elif isinstance(data, list):
+        entries = data
+        known = None
+    else:
+        return {"files": [], "errors": ["Environment changes must be a list or an object"]}
+
+    cleaned = []
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name", "")).strip()
+        if not re.match("^" + _ENV_NAME + "$", name):
+            return {"files": [], "errors": [
+                "Invalid environment variable name: %s" % (name or "(empty)")]}
+        if name in ENV_READONLY:
+            return {"files": [], "errors": ["%s is read-only" % name]}
+        if name in seen:
+            return {"files": [], "errors": ["Duplicate environment variable: %s" % name]}
+        seen.add(name)
+        value = entry.get("value")
+        cleaned.append({
+            "name": name,
+            "value": "" if value is None else str(value),
+            "enabled": bool(entry.get("enabled", True)),
+        })
+
+    path = target_path(TARGET_ENV)
+    content = ""
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+            content = handle.read()
+
+    # A literal statement the user wrote by hand becomes part of the block, so it
+    # can be edited and deleted from the Control Center. A name the panel never
+    # showed is kept as it is: it was written while the panel was open, and only
+    # a name the panel did show can have been deleted on purpose.
+    for entry in _env_entries(strip_managed_block(content), include_commented=False):
+        if not entry["literal"] or entry["name"] in seen:
+            continue
+        if known is not None and entry["name"] in known:
+            continue
+        cleaned.append({"name": entry["name"], "value": entry["value"], "enabled": True})
+        seen.add(entry["name"])
+
+    return {"files": [{"path": path, "content": render_env_target(content, cleaned)}],
+            "errors": []}
 
 
 # ------------------------------------------------------------------------------
@@ -1154,6 +1489,15 @@ def _game_mode():
         return False
 
 
+def _autorotate():
+    """(installed, on) for AutoRotate.py. The opt-in file installs it; the state
+    flag freezes it. Both are read, no daemon or hyprctl call needed."""
+    config = os.path.dirname(hypr_dir())
+    installed = os.path.isfile(os.path.join(config, "autorotate", "enabled"))
+    state = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return installed, installed and not os.path.exists(os.path.join(state, "autorotate", "off"))
+
+
 def cmd_toggles():
     weather = "metric"
     env = target_path("user_env.lua")
@@ -1170,17 +1514,62 @@ def cmd_toggles():
         parsed = parse_config_file(deco)
         wobble = bool(parsed.get("decoration.wobble.enabled", False))
 
+    nag = {}
+    nag.update(parse_config_file(defaults_path("settings.lua")))
+    nag.update(parse_config_file(target_path(TARGET_SETTINGS)))
+    update_news_enabled = not bool(nag.get("ecosystem.no_update_news", False))
+    donation_nag_enabled = not bool(nag.get("ecosystem.no_donation_nag", False))
+
+    autorotate_installed, autorotate_on = _autorotate()
     return {
         "weather_units": weather,
         "wobble_enabled": wobble,
         "clock_format": _clock_format(),
         "game_mode": _game_mode(),
+        "autorotate_installed": autorotate_installed,
+        "autorotate_enabled": autorotate_on,
+        "update_news_enabled": update_news_enabled,
+        "donation_nag_enabled": donation_nag_enabled,
     }
+
+
+NAG_TOGGLES = {
+    "update_news": "ecosystem.no_update_news",
+    "donation_nag": "ecosystem.no_donation_nag",
+}
+
+
+def cmd_toggle_nag(name):
+    """Flip one Hyprland nag banner by writing it into the managed block."""
+    key = NAG_TOGGLES.get(name)
+    if not key:
+        return {"files": [], "errors": ["Unknown toggle: %s" % name]}
+    merged = {}
+    merged.update(parse_config_file(defaults_path("settings.lua")))
+    merged.update(parse_config_file(target_path(TARGET_SETTINGS)))
+    new_value = not bool(merged.get(key, False))
+    return cmd_apply(json.dumps([{"target": TARGET_SETTINGS, "key": key,
+                                  "value": new_value}]))
 
 
 # ------------------------------------------------------------------------------
 # Delete helpers
 # ------------------------------------------------------------------------------
+def cmd_delete_layer_rule(name):
+    path = target_path("user_layer_rules.lua")
+    if not os.path.isfile(path):
+        return {"files": [], "errors": ["user_layer_rules.lua not found"]}
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        text = f.read()
+    pattern = re.compile(
+        r"\n*apply_layer_rule\(\{(?:(?!apply_layer_rule\().)*?name\s*=\s*[\"']"
+        + re.escape(name) + r"[\"'].*?\n\}\)\n?", re.S)
+    new_text, count = pattern.subn("\n", text, count=1)
+    if count == 0:
+        return {"files": [], "errors": ["Layer rule not found: %s" % name]}
+    return {"files": [{"path": path, "content": new_text}], "errors": []}
+
+
 def cmd_delete_rule(name):
     path = target_path("user_window_rules.lua")
     if not os.path.isfile(path):
@@ -1240,18 +1629,26 @@ def main(argv):
         print(json.dumps(cmd_monitors()))
     elif cmd == "toggles":
         print(json.dumps(cmd_toggles()))
+    elif cmd == "toggle-nag":
+        print(json.dumps(cmd_toggle_nag(argv[2] if len(argv) > 2 else "")))
     elif cmd == "startup-list":
         print(json.dumps(cmd_startup_list()))
     elif cmd == "startup-render":
         print(json.dumps(cmd_startup_render(argv[2] if len(argv) > 2 else "[]")))
+    elif cmd == "env-list":
+        print(json.dumps(cmd_env_list()))
+    elif cmd == "env-render":
+        print(json.dumps(cmd_env_render(argv[2] if len(argv) > 2 else "[]")))
     elif cmd == "delete-rule":
         print(json.dumps(cmd_delete_rule(argv[2] if len(argv) > 2 else "")))
+    elif cmd == "delete-layer-rule":
+        print(json.dumps(cmd_delete_layer_rule(argv[2] if len(argv) > 2 else "")))
     elif cmd == "delete-keybind":
         print(json.dumps(cmd_delete_keybind(argv[2] if len(argv) > 2 else "")))
     else:
         sys.stderr.write("Usage: KoolSettingsEngine.py <info|distro|settings|apply|reset|"
-                         "monitors|toggles|startup-list|startup-render|delete-rule|"
-                         "delete-keybind>\n")
+                         "monitors|toggles|toggle-nag|startup-list|startup-render|delete-rule|"
+                         "delete-layer-rule|delete-keybind|env-list|env-render>\n")
         return 1
     return 0
 

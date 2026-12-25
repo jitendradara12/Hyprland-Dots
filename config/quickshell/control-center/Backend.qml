@@ -28,7 +28,9 @@ Item {
     property var startupApps: []
     property var toggles: ({
         "weather_units": "metric",
-        "wobble_enabled": false
+        "wobble_enabled": false,
+        "update_news_enabled": false,
+        "donation_nag_enabled": false
     })
 
     // Waybar Visual Editor state
@@ -52,6 +54,10 @@ Item {
     property var settingsGroups: []
     property var monitors: []
 
+    // Environment model: every hl.env() variable in effect, merged the same way.
+    property var envEntries: []
+    property string envUserFile: ""
+
     property bool busy: false
     property string statusMessage: ""
     property string statusType: "normal" // "normal", "success", "error"
@@ -66,6 +72,7 @@ Item {
         fetchStartupProcess.running = true;
         fetchTogglesProcess.running = true;
         fetchSettingsProcess.running = true;
+        fetchEnvProcess.running = true;
         fetchMonitorsProcess.running = true;
         fetchWaybarConfigsProcess.running = true;
         loadWaybarLayoutProcess.command = [backend.script, "get-waybar-layout", ""];
@@ -78,6 +85,21 @@ Item {
 
     function fetchToggles() {
         fetchTogglesProcess.running = true;
+    }
+
+    function fetchEnv() {
+        fetchEnvProcess.running = true;
+    }
+
+    // `payload` carries every variable the panel showed (known) and the ones the
+    // user file should hold (entries), so the engine can tell a deletion from a
+    // line written while the panel was open.
+    function applyEnv(payload) {
+        backend.busy = true;
+        backend.statusMessage = "Validating and applying environment variables...";
+        backend.statusType = "normal";
+        applyEnvProcess.command = [backend.script, "apply-env", JSON.stringify(payload || {})];
+        applyEnvProcess.running = true;
     }
 
     function applySettings(changes) {
@@ -110,6 +132,14 @@ Item {
         backend.statusType = "normal";
         deleteRuleProcess.command = [backend.script, "delete-rule", name];
         deleteRuleProcess.running = true;
+    }
+
+    function deleteLayerRule(name) {
+        backend.busy = true;
+        backend.statusMessage = "Deleting layer rule...";
+        backend.statusType = "normal";
+        deleteLayerRuleProcess.command = [backend.script, "delete-layer-rule", name];
+        deleteLayerRuleProcess.running = true;
     }
 
     function deleteKeybind(chord) {
@@ -145,6 +175,17 @@ Item {
             name, JSON.stringify(matchObj), JSON.stringify(actionsObj)
         ];
         applyRuleProcess.running = true;
+    }
+
+    function applyLayerRule(name, matchObj, actionsObj) {
+        backend.busy = true;
+        backend.statusMessage = "Validating and applying layer rule...";
+        backend.statusType = "normal";
+        applyLayerRuleProcess.command = [
+            backend.script, "apply-layer-rule",
+            name, JSON.stringify(matchObj), JSON.stringify(actionsObj)
+        ];
+        applyLayerRuleProcess.running = true;
     }
 
     function setToggle(toggleName, val) {
@@ -201,6 +242,22 @@ Item {
             activate !== false ? "true" : "false"
         ];
         saveWaybarProcess.running = true;
+    }
+
+    function renameWaybarConfig(oldName, newName) {
+        backend.busy = true;
+        backend.statusMessage = "Renaming Waybar layout...";
+        backend.statusType = "normal";
+        renameWaybarProcess.command = [backend.script, "rename-waybar-config", oldName || "", newName || ""];
+        renameWaybarProcess.running = true;
+    }
+
+    function deleteWaybarConfig(cfgName) {
+        backend.busy = true;
+        backend.statusMessage = "Deleting Waybar layout...";
+        backend.statusType = "normal";
+        deleteWaybarProcess.command = [backend.script, "delete-waybar-config", cfgName || ""];
+        deleteWaybarProcess.running = true;
     }
 
     function validateWaybarSyntax(configNameOrPath) {
@@ -294,6 +351,20 @@ Item {
     }
 
     Process {
+        id: fetchEnvProcess
+        command: [backend.script, "env-list"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var res = JSON.parse(text);
+                    if (res.entries) backend.envEntries = res.entries;
+                    if (res.user_file) backend.envUserFile = res.user_file;
+                } catch (e) {}
+            }
+        }
+    }
+
+    Process {
         id: fetchMonitorsProcess
         command: [backend.script, "list-monitors"]
         stdout: StdioCollector {
@@ -355,6 +426,34 @@ Item {
     }
 
     Process {
+        id: applyEnvProcess
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var res = JSON.parse(text);
+                    if (res.applied) {
+                        backend.statusMessage = "Environment variables applied and Hyprland reloaded.";
+                        backend.statusType = "success";
+                        backend.hasError = false;
+                        backend.fetchEnv();
+                        // Default Applications reads EDITOR and VISUAL out of
+                        // user_env.lua, and the toggles read WEATHER_UNITS from it.
+                        backend.fetchSettings();
+                        backend.fetchToggles();
+                    } else {
+                        backend.statusMessage = res.error || "Failed to apply environment variables";
+                        backend.statusType = "error";
+                        backend.hasError = true;
+                        backend.lastErrorMessage = res.error || "Validation failed";
+                        backend.lastErrorTarget = "user_env.lua";
+                    }
+                } catch (e) {}
+            }
+        }
+        onExited: function() { backend.busy = false; }
+    }
+
+    Process {
         id: applyStartupProcess
         stdout: StdioCollector {
             onStreamFinished: {
@@ -391,6 +490,27 @@ Item {
                         fetchRulesProcess.running = true;
                     } else {
                         backend.statusMessage = res.error || "Failed to delete rule";
+                        backend.statusType = "error";
+                    }
+                } catch (e) {}
+            }
+        }
+        onExited: function() { backend.busy = false; }
+    }
+
+    Process {
+        id: deleteLayerRuleProcess
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var res = JSON.parse(text);
+                    if (res.applied) {
+                        backend.statusMessage = "Layer rule deleted.";
+                        backend.statusType = "success";
+                        backend.hasError = false;
+                        fetchRulesProcess.running = true;
+                    } else {
+                        backend.statusMessage = res.error || "Failed to delete layer rule";
                         backend.statusType = "error";
                     }
                 } catch (e) {}
@@ -464,6 +584,32 @@ Item {
                         backend.hasError = true;
                         backend.lastErrorMessage = res.error || "Syntax or regex error";
                         backend.lastErrorTarget = "user_window_rules.lua";
+                    }
+                } catch (e) {}
+            }
+        }
+        onExited: function(code) {
+            backend.busy = false;
+        }
+    }
+
+    Process {
+        id: applyLayerRuleProcess
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var res = JSON.parse(text);
+                    if (res.applied) {
+                        backend.statusMessage = "Layer rule applied successfully!";
+                        backend.statusType = "success";
+                        backend.hasError = false;
+                        fetchRulesProcess.running = true;
+                    } else {
+                        backend.statusMessage = "Failed to apply layer rule: " + (res.error || "Unknown error");
+                        backend.statusType = "error";
+                        backend.hasError = true;
+                        backend.lastErrorMessage = res.error || "Syntax or regex error";
+                        backend.lastErrorTarget = "user_layer_rules.lua";
                     }
                 } catch (e) {}
             }
@@ -606,6 +752,55 @@ Item {
                         backend.hasError = true;
                         backend.lastErrorMessage = res.error || "Syntax check failed";
                         backend.lastErrorTarget = res.name || "waybar config";
+                    }
+                } catch (e) {}
+            }
+        }
+        onExited: function() { backend.busy = false; }
+    }
+
+    Process {
+        id: renameWaybarProcess
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var res = JSON.parse(text);
+                    if (res.renamed) {
+                        backend.statusMessage = "Renamed layout to: " + res.name;
+                        backend.statusType = "success";
+                        backend.fetchWaybarConfigs();
+                        backend.loadWaybarLayout(res.name);
+                    } else {
+                        backend.statusMessage = "Rename failed: " + (res.error || "Unknown error");
+                        backend.statusType = "error";
+                    }
+                } catch (e) {}
+            }
+        }
+        onExited: function() { backend.busy = false; }
+    }
+
+    Process {
+        id: deleteWaybarProcess
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var res = JSON.parse(text);
+                    if (res.deleted) {
+                        backend.statusMessage = (res.was_active && res.fallback)
+                            ? "Deleted " + res.name + ". Active layout is now " + res.fallback
+                            : "Deleted layout: " + res.name;
+                        backend.statusType = "success";
+                        // The deleted layout may be the one on screen, so ask
+                        // for no name: the engine resolves the `config`
+                        // symlink, which it has already repaired. Asking for
+                        // the deleted name is what raised "Config file not
+                        // found" over a delete that had in fact worked.
+                        backend.fetchWaybarConfigs();
+                        backend.loadWaybarLayout("");
+                    } else {
+                        backend.statusMessage = "Delete failed: " + (res.error || "Unknown error");
+                        backend.statusType = "error";
                     }
                 } catch (e) {}
             }

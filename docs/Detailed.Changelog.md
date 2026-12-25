@@ -6,6 +6,85 @@ The full history behind [`CHANGELOG.md`](../CHANGELOG.md): the short summary lin
 
 ## Fixed:
 
+- Qt apps use Kvantum via qt6ct; QML apps like kdenlive no longer crash — `env.lua`, `lib_detect.sh`
+  - The previous fix set `QT_STYLE_OVERRIDE=kvantum` globally in `lua/env.lua`
+  - Qt Quick Controls treats the value of `QT_STYLE_OVERRIDE` as a QML style module, so QML apps failed with `module "kvantum" is not installed`, and `kdenlive` crashed with a segmentation fault
+  - `lua/env.lua` no longer sets `QT_STYLE_OVERRIDE`; the shipped `qt6ct.conf` already selects Kvantum with `style=kvantum`
+  - `user_overrides.lua`, the `migrate-hypr-to-lua.sh` template and `Polkit.sh` no longer force `QT_STYLE_OVERRIDE=Fusion` or `kvantum`
+  - `lib_detect.sh` no longer writes `QT_STYLE_OVERRIDE` into `lua/env.lua` or `configs/system_env.lua`
+  - Existing sessions keep the old global override until Hyprland restarts or logs back in
+
+- `copy.sh` keeps the current wallpaper and per-monitor links after an update — `copy.sh`
+  - `capture_runtime_personal_state` saved only the global `.current_wallpaper` link and `.wallpaper_current` copy
+  - `restore_runtime_personal_state` restored those, but hidden per-monitor links in `hypr/rofi/` were replaced by the repo copy
+  - Without `.current_wallpaper_<monitor>`, `QsWallpaper.sh current` returned an internal `.wallpaper_current_<monitor>` copy path
+  - The carousel could not match that path to any listed wallpaper, so it focused the first file instead of the current wallpaper
+  - Both functions now save and restore every `.wallpaper*` and `.current_wallpaper*` state file and symlink, and keep the global link on the original wallpaper path
+- Default Applications dedupes Search Engine and widens string fields — `KoolSettingsEngine.py`, `SettingRow.qml`
+  - Legacy `user_defaults.lua` files could contain both `search_engine` and
+    capitalized `Search_Engine` assignments
+  - `KoolSettingsEngine.py` now normalizes `Search_Engine` to `search_engine`
+    when parsing `user_defaults.lua`, preventing duplicate search engine entries
+  - String input fields in `SettingRow.qml` were constrained to 220px, truncating
+    URLs and paths
+  - Fields now expand with `Layout.fillWidth: true` up to 520px
+- Default Applications shows the active editor, not `nano` — `KoolSettingsEngine.py`, `user_defaults.lua`
+  - Cause: `lua/user_defaults.lua` set `KOOLDOTS_DEFAULTS.edit` to `"nano"` whenever `EDITOR` was unset, then exported it with `hl.env("EDITOR", ...)` and pinned `VISUAL` to the same value
+  - Every child process of Hyprland, the Control Center included, therefore started with `EDITOR=nano` and `VISUAL=nano`, so the engine read `nano` from its own environment even when the user's shell had another editor
+  - `lua/user_defaults.lua` now sets `KOOLDOTS_DEFAULTS.edit` and `KOOLDOTS_DEFAULTS.visual` only from a non-empty inherited variable before the user override file loads
+  - The `hl.env()` export still runs for an explicit `KOOLDOTS_DEFAULTS.edit` or `KOOLDOTS_DEFAULTS.visual`, and does nothing when neither is set
+  - `extra_defaults()` in `KoolSettingsEngine.py` now falls back to `default_editor()`, which picks the first installed of `nvim`, `vim`, `nano` like `Kool_Quick_Settings.sh` and `edit-file` in `KoolSettingsEngine.sh`
+  - `KOOLDOTS_DEFAULTS.visual` also falls back to the resolved editor when no separate `VISUAL` is set, matching the old session pin
+  - Existing sessions keep the old `EDITOR=nano` / `VISUAL=nano` until Hyprland restarts or logs back in
+  - `tests/test-control-center-engine.sh` pins the installed-editor fallback with an `nvim` stub and no `EDITOR` or `VISUAL`
+- Default Applications reads editor env values from user and system env files — `KoolSettingsEngine.py`, `user_defaults.lua`
+  - The Control Center only read `$EDITOR` and `$VISUAL` from its own process environment, and `lua/user_defaults.lua` pins `VISUAL` to `edit`
+  - `parse_env_assignments` now reads `hl.env()` values from `configs/system_env.lua` and `UserConfigs/user_env.lua`
+  - Precedence matches the keybinds and Quick Settings: `user_env.lua`, then `system_env.lua`, then the session env, then `nano` / empty
+  - `lua/user_defaults.lua` keeps a configured `KOOLDOTS_DEFAULTS.visual` instead of overwriting it with `edit`
+  - `tests/test-control-center-engine.sh` pins env and env-file resolution
+- Installer saves the chosen editor into `user_defaults.lua` — `lib_apps.sh`
+  - `apply_editor_selection_to_userconfigs` matched the commented example in the template with `grep`, but `sed` only replaced active lines, so nothing was written
+  - It now replaces an active line, uncomments the template example, or appends the assignment
+- Default Applications reads editor env values and saves typed edits — `KoolSettingsEngine.py`, `SettingRow.qml`
+  - `EXTRA_DEFAULTS` hardcoded `edit = "nano"` and `visual = ""`, so the
+    Control Center ignored `$EDITOR` and `$VISUAL`
+  - `extra_defaults()` now resolves those two defaults from the environment on
+    each run, matching `lua/user_defaults.lua`
+  - Text fields only emitted `valueEdited` on `editingFinished`; clicking Apply
+    changes focus only to a MouseArea, so the edit never became pending
+  - `onTextEdited` now records the typed value as it changes, so every field in
+    Default Applications can be applied
+- Default Applications in Control Center shows saved app values — `KoolSettingsEngine.py`
+  - `parse_defaults_assignments` returned keys without the `KOOLDOTS_DEFAULTS.`
+    prefix, so the settings model looked for `KOOLDOTS_DEFAULTS.files` but only
+    read the shipped `thunar` default
+  - The saved override, for example `luciole`, still worked from
+    `user_defaults.lua`, but Control Center showed the default and marked the
+    entry modified
+  - Each override also appeared as a stray setting without the prefix
+  - The parser now prefixes every assignment, so the saved value shows and stays
+    saved in Default Applications
+- The sensor-proxy fallback reports a missing `stdbuf` instead of crashing — `AutoRotate.py`
+  - `SensorProxy` started `stdbuf -oL monitor-sensor --accel` without a guard
+  - A host without coreutils' `stdbuf` got a `FileNotFoundError` traceback in
+    `journalctl` instead of a message, and the daemon had already given up
+  - `stdbuf` is checked before the `Popen`, and an `OSError` is reported the same way
+  - Only reached when the direct sysfs read finds no accelerometer channels
+  - `tests/test-autorotate.sh` runs the proxy path with `stdbuf` off `PATH`
+
+- Test suites no longer hardcode `/bin/true` or `/usr/bin` — `test-monitor-watcher.sh`, `test-qs-network.sh`
+  - NixOS provides neither `/bin/true` nor `/usr/bin`, so two suites failed on it and on nothing else
+  - `test-monitor-watcher.sh` named `/bin/true` as its always-matching `pgrep`; it passes `true` instead
+  - `test-qs-network.sh` built its lnav-free `PATH` by copying `/usr/bin/*`, which links nothing on NixOS and leaves the script without `mktemp` and `date`; it now links every directory on `PATH`
+  - Effect: `run-all.sh` reports 1189 checks, 0 failed on a NixOS host that previously reported 2 failed
+  - `test-monitor-watcher.sh` and `test-qs-network.sh` pass in full
+- Butterpal extraction failures now notify and log details before fallback — `WallustSwww.sh`, `WallustConfig.sh`
+  - `butterpal --json` errors were redirected to `/dev/null` leaving no diagnostic record
+  - A failed Butterpal extraction now captures stderr to `~/.cache/butterpal/butterpal.log`
+  - `WallustSwww.sh` includes Butterpal error details in `wallust-swww.log` on fallback
+  - Sends a clear status notification on fallback instead of obscure Wallust failure messages
+
 - The clipmanager test suite no longer hangs on inherited terminal stdin — tests/test-clipmanager-keybinds.sh
   - Fake `cliphist` in `test-clipmanager-keybinds.sh` ran `cat >/dev/null` unconditionally
   - On `cliphist wipe`, no stdin was provided, blocking on terminal stdin until timeout
@@ -469,8 +548,187 @@ The full history behind [`CHANGELOG.md`](../CHANGELOG.md): the short summary lin
   - The panel is an overlay surface, so it covered the window it launched
   - It closes first now, and the window floats centred under its own class
 
+- Deleting the active Waybar layout no longer reports a missing file — `KoolSettingsEngine.sh`, `Backend.qml`
+  - The delete removed the file and repointed `config`, then the editor reloaded
+    the name it had just deleted and showed `Config file not found`
+  - The delete had worked: restarting the editor showed the file gone
+  - `delete_waybar_config` repairs `config` after the removal, so a symlink that
+    was already dangling is fixed too
+  - `get_waybar_layout` with no name answers `TOP-Default`, or the first layout,
+    when the symlink resolves to a file that is not there
+  - `Backend.qml` reloads through the symlink after a delete, never by the
+    deleted name
+  - `test-control-center-engine.sh` pins both the delete and the dangling link
+
 ## Added:
 
+- Control Center Window Rules supports layer rules — `KoolSettingsEngine.sh`, `WindowRulesView.qml`
+  - Layer rules defined in `UserConfigs/user_layer_rules.lua` and `lua/layer_rules.lua`
+    were not parsed or editable from the Control Center
+  - `list-rules` now parses both `apply_window_rule` and `apply_layer_rule`, tagging
+    each rule with `rule_type: "window" | "layer"` and `source: "system" | "user"`
+  - Added `apply-layer-rule` and `delete-layer-rule` commands to `KoolSettingsEngine.sh`
+  - Window Rules tab gained a dedicated Layer Rules category filter, namespace
+    matching, and action chips for blur, xray, dim_around, ignore_alpha and animation
+  - Settings options now show explicit `system` vs `user` tags in `SettingRow.qml`
+- Control Center Settings lists and edits environment variables — `KoolSettingsEngine.py`, `EnvEditor.qml`
+  - The Settings tab had no page for `UserConfigs/user_env.lua`; session variables
+    were only editable by hand
+  - The new `Environment` section lists every `hl.env()` variable in effect, not
+    only the ones you changed
+  - Shipped values come from `lua/env.lua` and `configs/system_env.lua` and are
+    tagged `system`; your own lines are tagged `user`
+  - A `system` row has no switch because `lua/env.lua` sets it on every start and
+    there is nothing of yours to switch off: editing the value takes it over and
+    writes the override into `user_env.lua`, after which the row gains the
+    switch, the ↺ reset and delete
+  - The switch is the line itself, so off is `-- hl.env("NAME", "value")`, the
+    shape `WaybarFont.sh` and `copy.sh` already write when they clear an override;
+    those scripts keep matching a line inside the block
+  - `env-list` merges both files by variable name and reports `value`, `default`,
+    `has_default`, `enabled`, `source`, `overridden` and `readonly`
+  - `env-render` rewrites the managed block in `user_env.lua` and folds a
+    hand-written `hl.env()` line into it, so it becomes editable and deletable
+  - Everything outside the block survives, so the shipped template's header and
+    example lines are kept
+  - A name the panel never showed is kept when it applies: it was written while
+    the panel was open, and only a name the panel showed can have been deleted
+    on purpose
+  - `DOTS_VERSION` is read-only, as is a shipped value built from an expression
+    such as `KITTY_CONFIG_DIRECTORY`, which is listed as it is written
+  - An invalid or duplicate name is refused with the reason, and the file is not
+    touched
+  - `_install_rendered` now reports the engine's own reason for a rejected
+    render, which the GUI showed as a generic failure before
+  - Applying re-reads the settings and the toggles, because Default Applications
+    reads `EDITOR`/`VISUAL` from the same file and the weather toggle reads
+    `WEATHER_UNITS` from it
+  - `EnvRow.qml` redraws from a `revision` counter rather than a rebuilt model,
+    so typing in a value field does not drop its focus
+  - `test-control-center-engine.sh` pins the merge, the override, the switch
+    falling back to the shipped value, a delete, the fold, the untouched
+    expression, both refusals and the weather toggle; the wiring checks also
+    cover every command `Backend.qml` sends and every field the page reads
+- Waybar workspace icons show Luciole as a file manager — `ModulesWorkspaces`
+  - `dev.noctalia.luciole` joins the existing file manager class regex
+  - It uses the same `󰝰` glyph as Thunar, Nemo and Nautilus
+- Luciole opens as a centered floating window at 80% size — `lua/window_rules.lua`
+  - The `float-center-luciole` rule matches `^dev\.noctalia\.luciole$`
+  - It sets `float = true`, `center = true` and
+    `size = "(monitor_w*0.8) (monitor_h*0.8)"`
+- Luciole file manager follows the Wallust palette live — `colors-luciole.toml`, `copy.sh`
+  - Luciole is not GTK or Qt; it reads its own 28-role palette from
+    `$XDG_CONFIG_HOME/luciole/colors.toml` and reloads it live when it changes
+  - `templates/colors-luciole.toml` maps the Wallust palette to `[colors]` and `[dark]`
+  - `wallust.toml` and `wallust-v4.toml` write both
+    `~/.config/luciole/colors.toml` (the live palette) and
+    `~/.config/hypr/luciole/colors.toml` (the dots copy)
+  - `config/hypr/luciole/colors.toml` ships a default palette matching the dots theme
+  - `copy.sh` seeds `~/.config/luciole/colors.toml` with that default as a real
+    file, replacing the old symlink; Luciole only watches the `luciole` folder,
+    so a symlink across folders produced no event and required a restart
+    unless a real user palette already exists there
+- Hyprlauncher menu themed by Wallust with rounded corners, icons and terminal commands — `hyprlauncher.conf`, `hyprtoolkit.conf`, `HyprLauncher.sh`
+  - `hyprlauncher.conf` enables `show_apps_on_open`, desktop icons and `desktop_terminal = kitty`
+  - `ui:window_size` is `462 608`, 20% wider and 35% taller than `385 450`
+  - Hyprtoolkit font sizes are 50% larger: `h1_size = 29`, `h2_size = 23`,
+    `h3_size = 20`, `font_size = 18`, `small_font_size = 15`
+  - `cache:enabled` sorts commonly used apps above others; installed apps show on open
+  - `SUPER SHIFT D` opens `HyprLauncher.sh`; `SUPER D` stays the default Rofi drun launcher
+  - `templates/colors-hyprtoolkit.conf` is a new Wallust template for `hyprtoolkit.conf`
+    with palette colors, `rounding_large = 16` and `rounding_small = 10`
+  - `wallust.toml` and `wallust-v4.toml` write `~/.config/hypr/hyprtoolkit.conf`
+  - `HyprLauncher.sh` toggles hyprlauncher and generates terminal-command desktop
+    entries from `hyprlauncher-commands.conf`, then falls back to rofi when
+    hyprlauncher is missing
+  - The dock launcher and session startup use `HyprLauncher.sh`
+- Control Center toggles hide the Hyprland update and support banners — `KoolSettingsEngine.py`, `TogglesView.qml`
+  - Hyprland ships two nag banners: `ecosystem.no_update_news` on start and `ecosystem.no_donation_nag` for support
+  - Both ship disabled in `lua/settings.lua` (`no_update_news = true`, `no_donation_nag = true`)
+  - The Toggles page shows a card for each banner and calls `set-toggle update_news` / `donation_nag`
+  - `toggle_nag` flips the value through the managed block in `user_settings.lua`, so it is validated, backed up and reloaded like other settings
+  - `get-toggles` reports `update_news_enabled` and `donation_nag_enabled` from the merged defaults and overrides
+  - `test-control-center-engine.sh` pins the disabled default, both toggles and the reset
+
+- The Waybar editor can rename and delete layouts — `WaybarView.qml`, `KoolSettingsEngine.sh`
+  - `Rename` and `Delete` sit on the bottom bar, after `Edit`, in the Waybar tab only
+  - `ActionButtons.qml` gained opt-in `canRename` and `canDelete` flags, so the
+    other five tabs keep the bar they had
+  - Both act on the layout loaded in the arranger, not on a config-drawer pick,
+    which the drawer has already cleared
+  - Rename refuses an empty name, a name with `/`, and a name another layout
+    already uses; the confirm button stays disabled and says why
+  - `rename_waybar_config` checks the same rules again and replies without
+    touching the file, so the editor cannot overwrite a layout
+  - Renaming the active layout moves `config` with it and restarts Waybar
+  - Delete asks for confirmation, keeps a copy in `backups/`, and removes the
+    file and its `.bak`
+  - Deleting the active layout points `config` at `TOP-Default` (else the next
+    layout), restarts Waybar and reloads; the last layout cannot be deleted
+  - `test-control-center-engine.sh` covers the refusals, both symlink moves,
+    the fallback and the restart
+
+- Optional screen auto-rotation for convertibles and tablets — `AutoRotate.py`, `autorotate.service`, `copy.sh`
+  - Screen, touchscreen and pen turn together; on laptops with a tablet-mode
+    switch (Lenovo Yoga) only in tablet and tent mode
+  - Reads the accelerometer directly from sysfs (`*_raw`, or the already-scaled
+    `*_input` channels on sensors that have no raw ones); `iio-sensor-proxy` is the fallback
+  - Opt-in: `copy.sh` asks on a Lenovo Yoga with Yes as the default, otherwise
+    with No; `--autorotate` / `--no-autorotate` answer it up front, and
+    `--no-autorotate` disables an existing unit on an upgrade
+  - Runs as the `autorotate.service` user unit and finds the running Hyprland itself
+  - A Waybar toggle in the laptop group and `SUPER ALT T` freeze or resume
+    rotation; the Waybar module stays hidden until the opt-in exists
+  - The Control Center's Toggles page reports the state and switches it, reading
+    the opt-in and state files rather than starting the daemon
+  - Only the internal panel rotates when an external monitor is attached;
+    `AUTOROTATE_OUTPUT` names the outputs to rotate instead
+  - Every write is checked for Hyprland's `ok` reply and retried, so a rejected
+    rotation is never reported as applied
+  - `AutoRotate.py toggle` freezes and resumes rotation
+
+- Auto-rotation diagnostics gather hardware, state and logs into one file — `AutoRotate-diags.sh`
+  - Writes `~/Documents/AutoRotate-<datetime>.log` and creates the directory if it is missing
+  - Records the Hyprland write path (`eval` vs `keyword`), monitors, devices,
+    the opt-in and freeze state, the daemon and the user service
+  - Dumps every IIO accelerometer channel with its `ACCEL_MOUNT_MATRIX`, the
+    tablet/switches input block and the live `SW_TABLET_MODE` bits
+  - Reports missing dependencies instead of failing, and skips access it does not have
+  - Runs `tests/test-autorotate.sh` (no hardware needed) and appends 100 journal lines
+  - `--rotate-test` turns the panel through 0/90/180/270 and back through
+    `AutoRotate.py` itself, so mode, position and scale follow the daemon's path
+  - `--sample <seconds>` records the accelerometer while the device is turned
+    through its positions, with per-sector mean vectors and the angle `CENTRE`
+    expects, which is what separates an axis-sign bug from a mount-matrix one
+  - `AUTOROTATE_DIAGS_DIR` moves the log; `AUTOROTATE_DIAGS_SELFTEST=0` skips the suite
+
+- Both user guides gain a "When something goes wrong" table — `KoolDots-UserGuide.md`, `KoolDots-UserGuide.es.md`
+  - Section 10 in English and Spanish, with its table of contents entry
+  - The first row is `AutoRotate-diags.sh` (and `--sample`), the one that needs a log for triage
+  - The rest point at `hyprctl configerrors`, the keybind search, the Waybar restart and the upgrade HOWTO
+  - Until now the guides only linked the per-topic HOWTOs and had no place to look when something failed
+- Opt-in fix for the fullscreen video delay — `Toggle-FullScreen-delay.sh`, `HOWTO-fix-fullscreen-delay.md`
+  - Opening a video fullscreen blanked the display for 5+ seconds on 2K+ panels
+  - Nothing crashed: the display was renegotiating its picture mode
+  - `render:send_content_type` reports what is on screen, so the monitor can
+    switch its own profile
+  - `render:cm_auto_hdr` switches into HDR mode for a fullscreen HDR app
+  - Both cost a feature, so neither is a shipped default; this is opt-in
+  - `Toggle-FullScreen-delay.sh on|off|toggle|status` applies it to the session
+  - It writes with `hyprctl eval` and counts only the reply `ok` as success
+  - `hyprctl keyword` answers `unknown request` while exiting 0 on 0.57+, so a
+    refused write read as success; `keyword` is kept only for 0.56 and older
+  - It reads both values back, because exit status alone is not proof
+  - The commented block in `UserConfigs/user_settings.lua` makes it persistent
+  - On an HDR display, `send_content_type` alone is the narrower choice
+  - `render:direct_scanout` and `misc:vrr` are already 0 by default, so the
+    commonly quoted `--batch` form changes nothing for them, and
+    `render:cm_fs_passthrough` is not an option on 0.57.2 at all
+- `patches/95-fullscreen-delay-block.sh` gives old installs the delay block
+  - `copy.sh` only ADDS missing `UserConfigs` files, so old installs never saw it
+  - The appended block is commented, so it changes no running config
+  - Skipped when the sentinel, the shipped header, or the user's own setting is
+    already present
 - `CTRL SHIFT W` opens the legacy wallpaper menu — `system_keybinds.lua`
   - `SUPER W` opens the Quickshell carousel where it can run, and reaches the
     rofi menu only as the fallback when it cannot

@@ -127,6 +127,27 @@ apply_window_rule({
 })
 LUA
 
+  # Seed user_layer_rules.lua
+  cat >"$UC/user_layer_rules.lua" <<'LUA'
+apply_layer_rule({
+  name = "user-layer-rofi-blur",
+  match = { namespace = "rofi" },
+  blur = true,
+  ignore_alpha = 0,
+})
+LUA
+
+  # Seed user_env.lua. The examples stay commented, as they are in the shipped
+  # template, and must survive every write the engine makes.
+  cat >"$UC/user_env.lua" <<'LUA'
+-- User environment overrides template.
+-- Examples:
+-- hl.env("GDK_SCALE", "1")
+-- hl.env("QT_SCALE_FACTOR", "1")
+
+hl.env("WEATHER_UNITS", "metric")
+LUA
+
   # Seed user_startup.lua
   cat >"$UC/user_startup.lua" <<'LUA'
 local startup_commands = {
@@ -144,6 +165,15 @@ LUA
 
   # Seed the shipped defaults the settings engine reads from lua/.
   mkdir -p "$HYPR/lua"
+  cat >"$HYPR/lua/layer_rules.lua" <<'LUA'
+apply_layer_rule({
+  name = "system-layer-rofi",
+  match = { namespace = "rofi" },
+  blur = true,
+  ignore_alpha = 0,
+  animation = "slide",
+})
+LUA
   cat >"$HYPR/lua/settings.lua" <<'LUA'
 hl.config({
   input = {
@@ -154,6 +184,12 @@ hl.config({
 hl.config({
   misc = {
     vrr = 0,
+  },
+})
+hl.config({
+  ecosystem = {
+    no_update_news = true,
+    no_donation_nag = true,
   },
 })
 LUA
@@ -174,6 +210,15 @@ hl.config({
   },
 })
 LUA
+  # The shipped environment file. KITTY_CONFIG_DIRECTORY is built from an
+  # expression, which the engine must list without ever rewriting it.
+  cat >"$HYPR/lua/env.lua" <<'LUA'
+hl.env("DOTS_VERSION", "3.0.0-dev")
+hl.env("GDK_BACKEND", "wayland,x11,*")
+hl.env("QT_QPA_PLATFORM", "wayland;xcb")
+local configHome = os.getenv("XDG_CONFIG_HOME") or ""
+hl.env("KITTY_CONFIG_DIRECTORY", configHome .. "/hypr/UserConfigs")
+LUA
 }
 
 # Every path the engine reads is set explicitly, so the suite cannot be
@@ -192,6 +237,7 @@ run_engine() {
       KOOLDOTS_ENGINE_PY="$SCRIPT_DIR/KoolSettingsEngine.py" \
       KOOLDOTS_BACKUP_DIR="$STATE/hypr/backups" \
       KOOLDOTS_ERROR_LOG="$STATE/hypr/kooldots-settings-errors.log" \
+      XDG_CONFIG_HOME="$INST/.config" \
       XDG_STATE_HOME="$STATE" \
       bash "$ENGINE" "$@"
 }
@@ -241,14 +287,29 @@ LUA
 val_syn=$(run_engine validate-keybinds || true)
 assert_contains "$val_syn" '"valid": false' "syntax error should be invalid" && pass_msg
 
-# --- 4. Window Rules Listing --------------------------------------------------
+# --- 4. Window & Layer Rules Listing ------------------------------------------
 seed_test_env
 
 it "lists window rules from UserConfigs"
 rules_json=$(run_engine list-rules)
 assert_contains "$rules_json" '"name": "test-float-pavu"' "rule name missing"
+assert_contains "$rules_json" '"rule_type": "window"' "rule_type window missing"
 assert_contains "$rules_json" '"source": "user"' "user source missing"
 assert_contains "$rules_json" '"float": true' "float action missing" && pass_msg
+
+it "lists layer rules from user and system files with rule_type layer"
+assert_contains "$rules_json" '"name": "user-layer-rofi-blur"' "user layer rule missing"
+assert_contains "$rules_json" '"rule_type": "layer"' "rule_type layer missing"
+assert_contains "$rules_json" '"namespace": "rofi"' "layer rule match namespace missing"
+assert_contains "$rules_json" '"name": "system-layer-rofi"' "system layer rule missing" && pass_msg
+
+it "applies a new layer rule into user_layer_rules.lua and deletes it"
+apply_l_out=$(run_engine apply-layer-rule "user-layer-test" '{"namespace":"waybar"}' '{"blur":true,"ignore_alpha":0.25}')
+assert_contains "$apply_l_out" '"applied": true' "apply-layer-rule failed"
+assert_contains "$UC/user_layer_rules.lua" 'user-layer-test' "layer rule not written to file"
+del_l_out=$(run_engine delete-layer-rule "user-layer-test")
+assert_contains "$del_l_out" '"applied": true' "delete-layer-rule failed"
+assert_not_contains "$UC/user_layer_rules.lua" 'user-layer-test' "layer rule still in file after delete" && pass_msg
 
 # --- 5. Startup Commands Listing ----------------------------------------------
 it "lists startup commands with enabled status"
@@ -372,6 +433,101 @@ echo "{ broken: json," > "$bad_cfg"
 bad_check=$(run_engine validate-waybar-syntax "$bad_cfg" || true)
 assert_contains "$bad_check" '"valid": false' "invalid syntax should be rejected" && pass_msg
 
+# --- 9b. Rename & Delete Layouts ----------------------------------------------
+it "refuses to rename a layout onto a name that already exists"
+seed_test_env
+cp "$HYPR/waybar/configs/TOP-Default" "$HYPR/waybar/configs/keep-me"
+overwrite_out=$(run_engine rename-waybar-config "keep-me" "TOP-Default" || true)
+assert_contains "$overwrite_out" '"renamed": false' "an existing layout was allowed to be replaced"
+assert_contains "$overwrite_out" 'already exists' "the refusal does not say why"
+assert_contains "$HYPR/waybar/configs/TOP-Default" '"modules-center": ["clock"]' \
+  "the existing layout was overwritten" && pass_msg
+
+it "refuses a rename that names a path"
+path_out=$(run_engine rename-waybar-config "keep-me" "../escape" || true)
+assert_contains "$path_out" '"renamed": false' "a name containing / was accepted" && pass_msg
+
+it "renames a layout and frees the old name"
+rename_out=$(run_engine rename-waybar-config "keep-me" "renamed-copy")
+assert_contains "$rename_out" '"renamed": true' "the rename failed"
+assert_contains "$rename_out" '"name": "renamed-copy"' "the reply names the wrong file"
+if [[ -f "$HYPR/waybar/configs/renamed-copy" ]]; then
+  pass_msg
+else
+  fail "the renamed file was not created"
+fi
+if [[ -e "$HYPR/waybar/configs/keep-me" ]]; then
+  fail "the old name is still on disk"
+fi
+
+it "moves the config symlink and restarts waybar when the active layout is renamed"
+seed_test_env
+run_engine save-waybar-layout "victim" '["hyprland/window"]' '["clock"]' '["tray"]' >/dev/null
+: >"$WAYBAR_LOG"
+rename_active=$(run_engine rename-waybar-config "victim" "renamed-active")
+assert_contains "$rename_active" '"was_active": true' "the rename did not report the active layout"
+assert_eq "symlink follows the renamed layout" \
+  "$HYPR/waybar/configs/renamed-active" "$(readlink -f "$HYPR/waybar/config")"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ -s "$WAYBAR_LOG" ] && break
+  sleep 0.2
+done
+assert_contains "$WAYBAR_LOG" '--restart' \
+  "waybar was not restarted after renaming the active layout" && pass_msg
+
+it "deletes a layout that is not in use and leaves the symlink alone"
+seed_test_env
+cp "$HYPR/waybar/configs/TOP-Default" "$HYPR/waybar/configs/spare"
+delete_out=$(run_engine delete-waybar-config "spare")
+assert_contains "$delete_out" '"deleted": true' "the delete failed"
+assert_contains "$delete_out" '"was_active": false' "a spare layout reported as active"
+if [[ -e "$HYPR/waybar/configs/spare" ]]; then
+  fail "the deleted file is still on disk"
+fi
+assert_eq "the symlink still points at the active layout" \
+  "$HYPR/waybar/configs/TOP-Default" "$(readlink -f "$HYPR/waybar/config")" && pass_msg
+
+it "deletes the active layout, repoints config, and reloads by symlink"
+seed_test_env
+run_engine save-waybar-layout "victim2" '["hyprland/window"]' '["clock"]' '["tray"]' >/dev/null
+: >"$WAYBAR_LOG"
+delete_active=$(run_engine delete-waybar-config "victim2")
+assert_contains "$delete_active" '"deleted": true' "the delete failed"
+assert_contains "$delete_active" '"was_active": true' "the active layout was not reported"
+assert_contains "$delete_active" '"fallback": "TOP-Default"' "the fallback is missing"
+assert_eq "config points at the fallback" \
+  "$HYPR/waybar/configs/TOP-Default" "$(readlink -f "$HYPR/waybar/config")"
+# The reload asks for no name, exactly as the editor does after a delete.
+reload_out=$(run_engine get-waybar-layout "")
+assert_not_contains "$reload_out" '"error"' "the reload after a delete asked for a missing file"
+assert_contains "$reload_out" '"name": "TOP-Default"' "the reload answered the wrong layout"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ -s "$WAYBAR_LOG" ] && break
+  sleep 0.2
+done
+assert_contains "$WAYBAR_LOG" '--restart' \
+  "waybar was not restarted after deleting the active layout" && pass_msg
+
+it "reloads an existing layout when the config symlink dangles"
+# The state this guards against: `config` points at a file that is gone, so a
+# reload by name answers "Config file not found" over a delete that worked.
+seed_test_env
+ln -sfn "$HYPR/waybar/configs/gone" "$HYPR/waybar/config"
+dangling_out=$(run_engine get-waybar-layout "")
+assert_not_contains "$dangling_out" '"error"' "a dangling symlink still fails the reload"
+assert_contains "$dangling_out" '"name": "TOP-Default"' "the fallback layout was not used" && pass_msg
+
+it "refuses to delete the last remaining layout"
+seed_test_env
+last_out=$(run_engine delete-waybar-config "TOP-Default" || true)
+assert_contains "$last_out" '"deleted": false' "the last layout was deleted"
+assert_contains "$last_out" 'last layout' "the refusal does not say why"
+if [[ -f "$HYPR/waybar/configs/TOP-Default" ]]; then
+  pass_msg
+else
+  fail "the last layout is gone"
+fi
+
 # --- 10. Settings Model (defaults + overrides) --------------------------------
 seed_test_env
 
@@ -385,6 +541,53 @@ assert_contains "$settings_json" '"target": "user_decorations.lua"' "decorations
 
 it "marks an untouched setting as not overridden"
 assert_contains "$settings_json" '"overridden": false' "defaults should not read as overridden" && pass_msg
+
+it "reads EDITOR and VISUAL defaults from the session environment"
+seed_test_env
+cat >"$UC/user_defaults.lua" <<'LUA'
+-- User defaults overrides template.
+KOOLDOTS_DEFAULTS = KOOLDOTS_DEFAULTS or {}
+-- KOOLDOTS_DEFAULTS.edit = "nvim"
+-- KOOLDOTS_DEFAULTS.visual = "nvim"
+LUA
+rm -f "$UC/user_env.lua" "$SYS/system_env.lua"
+env_settings=$(EDITOR=env-nvim VISUAL=env-code run_engine get-settings)
+assert_contains "$env_settings" '"value": "env-nvim", "default": "env-nvim"' \
+  "EDITOR from the environment was not used"
+assert_contains "$env_settings" '"value": "env-code", "default": "env-code"' \
+  "VISUAL from the environment was not used" && pass_msg
+
+it "reads EDITOR and VISUAL from user_env.lua and system_env.lua"
+cat >"$SYS/system_env.lua" <<'LUA'
+hl.env("EDITOR", "system-editor")
+hl.env("VISUAL", "system-visual")
+LUA
+cat >"$UC/user_env.lua" <<'LUA'
+hl.env("EDITOR", "user-editor")
+LUA
+env_settings=$(EDITOR=shell-editor VISUAL=shell-visual run_engine get-settings)
+assert_contains "$env_settings" '"value": "user-editor", "default": "user-editor"' \
+  "EDITOR from user_env.lua was not used"
+assert_contains "$env_settings" '"value": "system-visual", "default": "system-visual"' \
+  "VISUAL from system_env.lua was not used" && pass_msg
+
+it "falls back to an installed editor instead of nano when none is set"
+seed_test_env
+rm -f "$UC/user_env.lua" "$SYS/system_env.lua"
+cat >"$UC/user_defaults.lua" <<'LUA'
+-- User defaults overrides template.
+KOOLDOTS_DEFAULTS = KOOLDOTS_DEFAULTS or {}
+LUA
+cat >"$WORK/bin/nvim" <<'EOS'
+#!/usr/bin/env bash
+exit 0
+EOS
+chmod +x "$WORK/bin/nvim"
+fallback_settings=$(EDITOR= VISUAL= run_engine get-settings)
+assert_contains "$fallback_settings" '"value": "nvim", "default": "nvim"' \
+  "installed nvim was not used as the editor fallback"
+assert_contains "$fallback_settings" '"value": "nvim", "default": "nvim"' \
+  "VISUAL did not follow the editor fallback" && pass_msg
 
 it "applies a setting into a managed block and marks it overridden"
 apply_out=$(run_engine apply-settings '[{"target":"user_settings.lua","key":"input.kb_layout","value":"fr"}]')
@@ -434,6 +637,106 @@ assert_eq "target file untouched after a rejected render" "$before_bad" "$(cat "
 it "logs the rejected render to the error log"
 assert_contains "$STATE/hypr/kooldots-settings-errors.log" 'lua_syntax' "rejected render not logged" && pass_msg
 
+# --- 10b. Environment Variables -----------------------------------------------
+# The shipped values live in lua/env.lua and the user's own entries in
+# UserConfigs/user_env.lua. env-list merges the two by variable name, and
+# apply-env writes the user's entries into a managed block in that file, with a
+# switched-off variable commented out - the same shape WaybarFont.sh and copy.sh
+# write when they clear an override.
+seed_test_env
+
+it "lists the shipped environment variables and the user's own"
+env_json=$(run_engine env-list)
+assert_contains "$env_json" '"name": "GDK_BACKEND", "value": "wayland,x11,*"' "shipped value missing"
+assert_contains "$env_json" '"source": "system"' "system source missing"
+assert_contains "$env_json" '"name": "WEATHER_UNITS", "value": "metric"' "user value missing"
+assert_contains "$env_json" '"source": "user"' "user source missing" && pass_msg
+
+it "leaves the shipped template's example lines out of the list"
+assert_not_contains "$env_json" 'GDK_SCALE' "a commented example was listed as an entry" && pass_msg
+
+printf '%s' "$env_json" >"$WORK/env.json"
+assert_json_eq "$WORK/env.json" '[.entries[] | select(.name == "DOTS_VERSION")][0].readonly' true
+assert_json_eq "$WORK/env.json" '[.entries[] | select(.name == "KITTY_CONFIG_DIRECTORY")][0].readonly' true
+assert_json_eq "$WORK/env.json" '[.entries[] | select(.name == "GDK_BACKEND")][0].readonly' false
+assert_json_eq "$WORK/env.json" '[.entries[] | select(.name == "WEATHER_UNITS")][0].has_default' false
+
+it "applies an edited shipped value into the managed block"
+env_apply=$(run_engine apply-env '{"known":["GDK_BACKEND","WEATHER_UNITS"],"entries":[{"name":"GDK_BACKEND","value":"wayland","enabled":true},{"name":"WEATHER_UNITS","value":"metric","enabled":true}]}')
+assert_contains "$env_apply" '"applied": true' "apply-env failed"
+assert_contains "$UC/user_env.lua" 'KOOLDOTS CONTROL CENTER (managed)' "managed block missing"
+assert_contains "$UC/user_env.lua" 'hl.env("GDK_BACKEND", "wayland")' "the override was not written"
+assert_contains "$UC/user_env.lua" 'User environment overrides template' "the file header was lost"
+assert_contains "$UC/user_env.lua" '-- hl.env("GDK_SCALE", "1")' "the example lines were lost" && pass_msg
+
+it "reports the override against the shipped default it replaces"
+printf '%s' "$(run_engine env-list)" >"$WORK/env2.json"
+assert_json_eq "$WORK/env2.json" '[.entries[] | select(.name == "GDK_BACKEND")][0].value' wayland
+assert_json_eq "$WORK/env2.json" '[.entries[] | select(.name == "GDK_BACKEND")][0].default' 'wayland,x11,*'
+assert_json_eq "$WORK/env2.json" '[.entries[] | select(.name == "GDK_BACKEND")][0].overridden' true
+assert_json_eq "$WORK/env2.json" '[.entries[] | select(.name == "GDK_BACKEND")][0].enabled' true
+
+it "comments a switched-off line out and keeps the shipped value in effect"
+run_engine apply-env '{"known":["GDK_BACKEND","WEATHER_UNITS"],"entries":[{"name":"GDK_BACKEND","value":"wayland","enabled":false},{"name":"WEATHER_UNITS","value":"metric","enabled":true}]}' >/dev/null
+assert_contains "$UC/user_env.lua" '-- hl.env("GDK_BACKEND", "wayland")' "the line was not commented out"
+printf '%s' "$(run_engine env-list)" >"$WORK/env3.json"
+assert_json_eq "$WORK/env3.json" '[.entries[] | select(.name == "GDK_BACKEND")][0].enabled' false
+assert_json_eq "$WORK/env3.json" '[.entries[] | select(.name == "GDK_BACKEND")][0].value' wayland
+assert_json_eq "$WORK/env3.json" '[.entries[] | select(.name == "GDK_BACKEND")][0].default' 'wayland,x11,*'
+assert_json_eq "$WORK/env3.json" '[.entries[] | select(.name == "GDK_BACKEND")][0].overridden' false
+
+it "drops a deleted variable and leaves the rest of the file alone"
+run_engine apply-env '{"known":["GDK_BACKEND","WEATHER_UNITS"],"entries":[{"name":"WEATHER_UNITS","value":"metric","enabled":true}]}' >/dev/null
+assert_not_contains "$UC/user_env.lua" 'GDK_BACKEND' "the deleted variable is still in the file"
+assert_contains "$UC/user_env.lua" 'hl.env("WEATHER_UNITS", "metric")' "the kept variable was lost"
+assert_contains "$UC/user_env.lua" 'User environment overrides template' "the file header was lost" && pass_msg
+
+it "moves a hand-written line into the managed block"
+seed_test_env
+printf '\nhl.env("HAND_WRITTEN", "yes")\n' >>"$UC/user_env.lua"
+run_engine apply-env '{"known":["WEATHER_UNITS","HAND_WRITTEN"],"entries":[{"name":"WEATHER_UNITS","value":"metric","enabled":true},{"name":"HAND_WRITTEN","value":"yes","enabled":true}]}' >/dev/null
+assert_contains "$UC/user_env.lua" 'KOOLDOTS CONTROL CENTER (managed)' "managed block missing"
+assert_count 1 "$UC/user_env.lua" 'HAND_WRITTEN'
+assert_contains "$UC/user_env.lua" 'User environment overrides template' "the file header was lost" && pass_msg
+
+it "keeps a line that was written while the panel was open"
+seed_test_env
+run_engine apply-env '{"known":["WEATHER_UNITS"],"entries":[{"name":"WEATHER_UNITS","value":"metric","enabled":true}]}' >/dev/null
+printf '\nhl.env("WRITTEN_WHILE_OPEN", "1")\n' >>"$UC/user_env.lua"
+run_engine apply-env '{"known":["WEATHER_UNITS"],"entries":[{"name":"WEATHER_UNITS","value":"imperial","enabled":true}]}' >/dev/null
+assert_contains "$UC/user_env.lua" 'WRITTEN_WHILE_OPEN' "a line the panel never showed was dropped"
+assert_contains "$UC/user_env.lua" 'hl.env("WEATHER_UNITS", "imperial")' "the panel's own edit was not written" && pass_msg
+
+it "refuses an invalid variable name without touching the file"
+before_env=$(cat "$UC/user_env.lua")
+bad_env=$(run_engine apply-env '{"entries":[{"name":"2BAD","value":"x","enabled":true}]}' || true)
+assert_contains "$bad_env" '"applied": false' "an invalid name was accepted"
+assert_contains "$bad_env" 'Invalid environment variable name' "the refusal does not say why"
+assert_eq "user_env.lua untouched after a rejected name" "$before_env" "$(cat "$UC/user_env.lua")"
+
+it "refuses a write to DOTS_VERSION"
+dots_env=$(run_engine apply-env '{"entries":[{"name":"DOTS_VERSION","value":"9.9.9","enabled":true}]}' || true)
+assert_contains "$dots_env" 'read-only' "DOTS_VERSION was written" && pass_msg
+
+it "never rewrites a shipped value built from an expression"
+before_computed=$(cat "$HYPR/lua/env.lua")
+run_engine apply-env '{"known":["KITTY_CONFIG_DIRECTORY"],"entries":[{"name":"WEATHER_UNITS","value":"metric","enabled":true}]}' >/dev/null
+assert_eq "lua/env.lua untouched" "$before_computed" "$(cat "$HYPR/lua/env.lua")"
+assert_contains "$UC/user_env.lua" 'hl.env("WEATHER_UNITS", "metric")' "the user entry was not written"
+if grep -qF 'KITTY_CONFIG_DIRECTORY' "$UC/user_env.lua"; then
+  fail "a computed shipped value was copied into the user file"
+else
+  pass_msg
+fi
+
+it "the toggles follow the weather line's switch"
+seed_test_env
+run_engine apply-env '{"known":["WEATHER_UNITS"],"entries":[{"name":"WEATHER_UNITS","value":"imperial","enabled":true}]}' >/dev/null
+assert_contains "$(run_engine get-toggles)" '"weather_units": "imperial"' "an enabled line was not read"
+run_engine apply-env '{"known":["WEATHER_UNITS"],"entries":[{"name":"WEATHER_UNITS","value":"imperial","enabled":false}]}' >/dev/null
+assert_contains "$UC/user_env.lua" '-- hl.env("WEATHER_UNITS", "imperial")' "the line was not commented out"
+assert_contains "$(run_engine get-toggles)" '"weather_units": "metric"' "a switched-off line still applied" && pass_msg
+
 # --- 11. Startup Persistence --------------------------------------------------
 it "apply-startup rewrites the startup table and preserves the rest of the file"
 seed_test_env
@@ -458,5 +761,116 @@ toggles_json=$(run_engine get-toggles)
 assert_contains "$toggles_json" '"clock_format":' "clock_format missing"
 assert_contains "$toggles_json" '"game_mode":' "game_mode missing"
 assert_contains "$toggles_json" '"weather_units":' "weather_units missing" && pass_msg
+
+it "get-toggles reads the auto-rotation opt-in"
+mkdir -p "$INST/autorotate"; touch "$INST/autorotate/enabled"
+toggles_json=$(run_engine get-toggles)
+rm -f "$INST/autorotate/enabled"
+assert_contains "$toggles_json" '"autorotate_installed": true' "installed opt-in not reported"
+assert_contains "$toggles_json" '"autorotate_enabled": true' "auto-rotation should default to on" && pass_msg
+
+it "set-toggle autorotate refuses when it is not installed"
+auto_out=$(run_engine set-toggle autorotate)
+assert_contains "$auto_out" '"toggled": false' "toggled without the opt-in"
+assert_contains "$auto_out" 'not enabled' "the reason is missing" && pass_msg
+
+it "get-toggles reports both Hyprland banners disabled by default"
+toggles_default=$(run_engine get-toggles)
+assert_contains "$toggles_default" '"update_news_enabled": false' "update banner should be disabled by default"
+assert_contains "$toggles_default" '"donation_nag_enabled": false' "support request should be disabled by default" && pass_msg
+
+it "set-toggle update_news enables the banner through a managed override"
+upd_out=$(run_engine set-toggle update_news)
+assert_contains "$upd_out" '"toggled": true' "update_news toggle failed"
+assert_contains "$UC/user_settings.lua" 'no_update_news = false' "override not written"
+toggles_upd=$(run_engine get-toggles)
+assert_contains "$toggles_upd" '"update_news_enabled": true' "update banner state did not change" && pass_msg
+
+it "set-toggle donation_nag enables the support request through a managed override"
+nag_out=$(run_engine set-toggle donation_nag)
+assert_contains "$nag_out" '"toggled": true' "donation_nag toggle failed"
+assert_contains "$UC/user_settings.lua" 'no_donation_nag = false' "override not written"
+toggles_nag=$(run_engine get-toggles)
+assert_contains "$toggles_nag" '"donation_nag_enabled": true' "support request state did not change" && pass_msg
+
+it "set-toggle returns a banner to its shipped default"
+run_engine set-toggle update_news >/dev/null
+toggles_back=$(run_engine get-toggles)
+assert_contains "$toggles_back" '"update_news_enabled": false' "update banner was not restored" && pass_msg
+
+# --- 13. Control Center Wiring -------------------------------------------------
+# The QML switchboard and this engine are two files that have to agree, and
+# neither breaks loudly when they drift: a card whose setToggle() name has no
+# case in set_toggle() does nothing when clicked, and a card reading a key
+# get-toggles does not report renders as blank or "Inactive". Relative on
+# purpose, so it resolves in a checkout and in an installed copy.
+CONTROL_CENTER="$(cd -- "$HERE/../../../quickshell/control-center" 2>/dev/null && pwd || true)"
+TOGGLES_QML="$CONTROL_CENTER/views/TogglesView.qml"
+
+if [ -n "$CONTROL_CENTER" ] && [ -f "$TOGGLES_QML" ]; then
+  it "every toggle the Control Center offers is handled by set-toggle"
+  unhandled=""
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    grep -qE "^[[:space:]]*${name}\)" "$ENGINE" || unhandled="$unhandled $name"
+  done < <(grep -oE 'backend\.setToggle\("[a-z_]+"\)' "$TOGGLES_QML" \
+             | sed -E 's/.*\("([a-z_]+)"\)/\1/' | sort -u)
+  if [ -n "$unhandled" ]; then
+    fail "TogglesView.qml calls set-toggle for names the engine ignores:$unhandled"
+  else
+    pass_msg
+  fi
+
+  it "every toggle state the Control Center reads is reported by get-toggles"
+  toggles_live=$(run_engine get-toggles)
+  unreported=""
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    [[ $toggles_live == *"\"$key\":"* ]] || unreported="$unreported $key"
+  done < <(grep -oE 'backend\.toggles\.[a-z_]+' "$TOGGLES_QML" | sed 's/.*\.//' | sort -u)
+  if [ -n "$unreported" ]; then
+    fail "TogglesView.qml reads keys get-toggles never reports:$unreported"
+  else
+    pass_msg
+  fi
+
+  # A verb the router does not know falls through to the usage message and exits
+  # non-zero, so the panel reports "Failed to ..." over a button that looked like
+  # it worked. Every command Backend.qml sends is checked, not just the new ones.
+  it "every command the Control Center sends is routed by the engine"
+  engine_verbs=$(sed -n 's/^[[:space:]]*\([a-z|-]*[a-z]\))$/\1/p' "$ENGINE" | tr '|' '\n' | sort -u)
+  unrouted=""
+  while IFS= read -r verb; do
+    [ -n "$verb" ] || continue
+    printf '%s\n' "$engine_verbs" | grep -qx -- "$verb" || unrouted="$unrouted $verb"
+  done < <(grep -oE 'backend\.script, "[a-z-]+"' "$CONTROL_CENTER/Backend.qml" \
+             | sed -E 's/.*"([a-z-]+)"/\1/' | sort -u)
+  if [ -n "$unrouted" ]; then
+    fail "Backend.qml sends commands the engine does not route:$unrouted"
+  else
+    pass_msg
+  fi
+
+  # The Environment page renders whatever env-list reports. A field it reads and
+  # the engine does not send renders as blank or undefined.
+  it "every environment field the Environment page reads is reported by env-list"
+  env_live=$(run_engine env-list)
+  unreported=""
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    # `owned` is the panel's own: it starts as the engine's source, and turns on
+    # when a shipped value is edited into an override.
+    [ "$key" = "owned" ] && continue
+    [[ $env_live == *"\"$key\":"* ]] || unreported="$unreported $key"
+  done < <(grep -oE 'rowData\.[a-z_]+' "$CONTROL_CENTER/components/EnvRow.qml" \
+             | sed 's/^rowData\.//' | sort -u)
+  if [ -n "$unreported" ]; then
+    fail "EnvRow.qml reads fields env-list never reports:$unreported"
+  else
+    pass_msg
+  fi
+else
+  printf 'skip Control Center wiring checks (control-center not found)\n'
+fi
 
 summary "test-control-center-engine"

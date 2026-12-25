@@ -414,9 +414,8 @@ apply_keybind() {
   reload_hyprland
   printf '{"applied": true, "chord": "%s+%s"}\n' "$mods" "$key"
 }
-
 # ------------------------------------------------------------------------------
-# Command: list-window-rules
+# Command: list-window-rules & layer-rules
 # ------------------------------------------------------------------------------
 list_window_rules() {
   local user_file="$USER_CONFIGS/user_window_rules.lua"
@@ -425,15 +424,23 @@ list_window_rules() {
     sys_file="$SCRIPT_DIR/../lua/window_rules.lua"
   fi
 
-  python3 - "$user_file" "$sys_file" << 'EOF'
+  local user_layer_file="$USER_CONFIGS/user_layer_rules.lua"
+  local sys_layer_file="$HYPR_DIR/lua/layer_rules.lua"
+  if [[ ! -f "$sys_layer_file" && -f "$SCRIPT_DIR/../lua/layer_rules.lua" ]]; then
+    sys_layer_file="$SCRIPT_DIR/../lua/layer_rules.lua"
+  fi
+
+  python3 - "$user_file" "$sys_file" "$user_layer_file" "$sys_layer_file" << 'EOF'
 import sys, os, re, json
 
 user_path = sys.argv[1]
 sys_path = sys.argv[2]
+user_layer_path = sys.argv[3]
+sys_layer_path = sys.argv[4]
 
 rules = []
 
-def parse_rules_file(path, source_tag):
+def parse_window_rules_file(path, source_tag):
     if not os.path.isfile(path):
         return []
     with open(path, 'r', encoding='utf-8') as f:
@@ -453,7 +460,7 @@ def parse_rules_file(path, source_tag):
         if match_block:
             mb = match_block.group(1)
             for k in ['class', 'title', 'initial_class', 'initial_title', 'tag']:
-                km = re.search(rf'{k}\s*=\s*["\']([^"\']+)["\']', mb)
+                km = re.search(rf'{k}\s*=\\s*["\']([^"\']+)["\']', mb)
                 if km:
                     match_obj[k] = km.group(1)
 
@@ -472,6 +479,7 @@ def parse_rules_file(path, source_tag):
 
         results.append({
             'name': name,
+            'rule_type': 'window',
             'source': source_tag,
             'enabled': True,
             'match': match_obj,
@@ -480,15 +488,63 @@ def parse_rules_file(path, source_tag):
         })
     return results
 
-rules.extend(parse_rules_file(user_path, 'user'))
-rules.extend(parse_rules_file(sys_path, 'system'))
+def parse_layer_rules_file(path, source_tag):
+    if not os.path.isfile(path):
+        return []
+    with open(path, 'r', encoding='utf-8') as f:
+        text = f.read()
+
+    results = []
+    # Match apply_layer_rule({ ... })
+    pattern = re.compile(r'apply_layer_rule\s*\(\s*\{([^}]+(?:\{[^}]*\}[^}]+)*)\}\s*\)', re.DOTALL)
+    for m in pattern.finditer(text):
+        body = m.group(1)
+        name_m = re.search(r'name\s*=\s*["\']([^"\']+)["\']', body)
+        name = name_m.group(1) if name_m else "unnamed_layer_rule"
+
+        match_obj = {}
+        match_block = re.search(r'match\s*=\s*\{([^}]+)\}', body)
+        if match_block:
+            mb = match_block.group(1)
+            km = re.search(r'namespace\s*=\s*["\']([^"\']+)["\']', mb)
+            if km:
+                match_obj['namespace'] = km.group(1)
+
+        actions = {}
+        for prop in ['blur', 'dim_around', 'xray', 'no_anim']:
+            if re.search(rf'\b{prop}\s*=\s*true', body):
+                actions[prop] = True
+            elif re.search(rf'\b{prop}\s*=\s*false', body):
+                actions[prop] = False
+
+        for prop in ['ignore_alpha', 'animation']:
+            pm = re.search(rf'\b{prop}\s*=\s*([0-9.]+|["\'][^"\']+["\'])', body)
+            if pm:
+                val = pm.group(1).strip('"\'')
+                actions[prop] = val
+
+        results.append({
+            'name': name,
+            'rule_type': 'layer',
+            'source': source_tag,
+            'enabled': True,
+            'match': match_obj,
+            'actions': actions,
+            'raw': m.group(0)
+        })
+    return results
+
+rules.extend(parse_window_rules_file(user_path, 'user'))
+rules.extend(parse_window_rules_file(sys_path, 'system'))
+rules.extend(parse_layer_rules_file(user_layer_path, 'user'))
+rules.extend(parse_layer_rules_file(sys_layer_path, 'system'))
 
 print(json.dumps(rules))
 EOF
 }
 
 # ------------------------------------------------------------------------------
-# Command: apply-window-rule
+# Command: apply-window-rule & apply-layer-rule
 # ------------------------------------------------------------------------------
 apply_window_rule() {
   local name="$1"
@@ -539,7 +595,70 @@ EOF
   fi
 
   reload_hyprland
-  printf '{"applied": true, "name": "%s"}\n' "$name"
+  printf '{"applied": true, "name": "%s", "rule_type": "window"}\n' "$name"
+}
+
+apply_layer_rule() {
+  local name="$1"
+  local match_json="$2"
+  local actions_json="$3"
+
+  local user_file="$USER_CONFIGS/user_layer_rules.lua"
+  [[ -f "$user_file" ]] || return 1
+
+  create_backup "$user_file"
+
+  local lua_rule
+  lua_rule=$(python3 - "$name" "$match_json" "$actions_json" << 'EOF'
+import sys, json
+
+name = sys.argv[1]
+match_data = json.loads(sys.argv[2])
+actions_data = json.loads(sys.argv[3])
+
+lines = []
+lines.append("apply_layer_rule({")
+lines.append(f'  name = "{name}",')
+lines.append("  match = {")
+ns = match_data.get("namespace", "")
+if ns:
+    lines.append(f'    namespace = "{ns}",')
+lines.append("  },")
+
+for k, v in actions_data.items():
+    if isinstance(v, bool):
+        lines.append(f"  {k} = {'true' if v else 'false'},")
+    elif v:
+        if k == "ignore_alpha":
+            lines.append(f"  {k} = {v},")
+        else:
+            lines.append(f'  {k} = "{v}",')
+
+lines.append("})")
+print("\n".join(lines))
+EOF
+)
+
+  printf "\n%s\n" "$lua_rule" >> "$user_file"
+
+  if ! validate_lua_syntax "$user_file" >/dev/null 2>&1; then
+    revert_file "$user_file"
+    printf '{"applied": false, "error": "Lua syntax validation failed"}\n'
+    return 1
+  fi
+
+  reload_hyprland
+  printf '{"applied": true, "name": "%s", "rule_type": "layer"}\n' "$name"
+}
+
+delete_layer_rule() {
+  local name="${1:-}"
+  local rendered
+  if ! rendered=$(run_engine_py delete-layer-rule "$name"); then
+    json_error "failed to delete layer rule"
+    return 1
+  fi
+  _install_rendered "$rendered"
 }
 
 # ------------------------------------------------------------------------------
@@ -605,6 +724,20 @@ print(json.dumps({
 "
 }
 
+toggle_nag() {
+  local name="$1"
+  local rendered rendered_out
+  if ! rendered=$(run_engine_py toggle-nag "$name"); then
+    printf '{"toggled": false, "error": "Settings engine failed"}\n'
+    return 1
+  fi
+  if rendered_out=$(_install_rendered "$rendered"); then
+    printf '{"toggled": true, "name": "%s"}\n' "$name"
+  else
+    printf '{"toggled": false, "error": "Could not save the toggle"}\n'
+  fi
+}
+
 set_toggle() {
   local name="$1"
   local val="${2:-}"
@@ -633,6 +766,21 @@ set_toggle() {
         "$SCRIPTS_DIR/ToggleWobble.sh" >/dev/null 2>&1
         printf '{"toggled": true, "name": "wobble"}\n'
       fi
+      ;;
+    autorotate)
+      if [[ -x "$SCRIPTS_DIR/AutoRotateToggle.sh" ]]; then
+        if "$SCRIPTS_DIR/AutoRotateToggle.sh" toggle >/dev/null 2>&1; then
+          printf '{"toggled": true, "name": "autorotate"}\n'
+        else
+          printf '{"toggled": false, "error": "Auto-rotation is not enabled on this computer"}\n'
+        fi
+      fi
+      ;;
+    update_news)
+      toggle_nag "update_news"
+      ;;
+    donation_nag)
+      toggle_nag "donation_nag"
       ;;
     *)
       printf '{"toggled": false, "error": "Unknown toggle"}\n'
@@ -891,6 +1039,21 @@ get_waybar_layout() {
       target_name="TOP-Default"
       target_path="$WAYBAR_CONFIGS/TOP-Default"
     fi
+
+    # A dangling `config` symlink resolves to a name that is no longer on disk,
+    # which is what a delete used to leave behind. Answer with a layout that
+    # exists instead of failing the reload.
+    if [[ ! -f "$target_path" ]]; then
+      if [[ -f "$WAYBAR_CONFIGS/TOP-Default" ]]; then
+        target_name="TOP-Default"
+        target_path="$WAYBAR_CONFIGS/TOP-Default"
+      else
+        target_path="$(find "$WAYBAR_CONFIGS" -maxdepth 1 -type f ! -name '*.bak' 2>/dev/null | sort | head -n 1)"
+        if [[ -n "$target_path" ]]; then
+          target_name="$(basename "$target_path")"
+        fi
+      fi
+    fi
   elif [[ -f "$target_name" ]]; then
     target_path="$target_name"
     target_name="$(basename "$target_path")"
@@ -1105,6 +1268,142 @@ EOF
   printf '{"saved": true, "name": "%s", "path": "%s", "activated": %s}\n' "$config_name" "$config_path" "$activate"
 }
 
+# Rename and delete work on the file name alone, so both guard that name here
+# rather than trusting the caller: a rename must not land on a layout that
+# already exists, and a delete must leave at least one layout behind. Both also
+# repair the `config` symlink when the active layout goes away. A symlink left
+# pointing at a removed file is what made the editor answer "Config file not
+# found" until it was restarted.
+waybar_name_is_safe() {
+  local name="${1:-}"
+  [[ -n "$name" ]] || return 1
+  [[ "$name" == */* || "$name" == "." || "$name" == ".." ]] && return 1
+  return 0
+}
+
+waybar_active_path() {
+  local link="$WAYBAR_DIR/config"
+  if [[ -L "$link" || -f "$link" ]]; then
+    readlink -f "$link" 2>/dev/null || printf '%s\n' "$link"
+  fi
+}
+
+waybar_layout_count() {
+  find "$WAYBAR_CONFIGS" -maxdepth 1 -type f ! -name '*.bak' 2>/dev/null | wc -l | tr -d ' '
+}
+
+# The layout the bar should fall back to once the current one is gone.
+waybar_fallback_name() {
+  if [[ -f "$WAYBAR_CONFIGS/TOP-Default" ]]; then
+    printf '%s\n' "TOP-Default"
+    return 0
+  fi
+  local first
+  first="$(find "$WAYBAR_CONFIGS" -maxdepth 1 -type f ! -name '*.bak' 2>/dev/null | sort | head -n 1)"
+  if [[ -n "$first" ]]; then
+    basename "$first"
+  fi
+}
+
+rename_waybar_config() {
+  local old_name="${1:-}"
+  local new_name="${2:-}"
+
+  if ! waybar_name_is_safe "$old_name"; then
+    printf '{"renamed": false, "error": "No layout name given"}\n'
+    return 1
+  fi
+  if ! waybar_name_is_safe "$new_name"; then
+    printf '{"renamed": false, "error": "A name cannot be empty or contain /"}\n'
+    return 1
+  fi
+
+  local old_path="$WAYBAR_CONFIGS/$old_name"
+  local new_path="$WAYBAR_CONFIGS/$new_name"
+
+  if [[ ! -f "$old_path" ]]; then
+    printf '{"renamed": false, "error": "Config file not found: %s"}\n' "$old_name"
+    return 1
+  fi
+  if [[ "$old_name" == "$new_name" ]]; then
+    printf '{"renamed": false, "error": "The new name is the same as the old one"}\n'
+    return 1
+  fi
+
+  # The one rule the UI cannot enforce on its own: never overwrite a layout.
+  if [[ -e "$new_path" || -L "$new_path" ]]; then
+    printf '{"renamed": false, "error": "A layout named %s already exists"}\n' "$new_name"
+    return 1
+  fi
+
+  local active_path was_active="false"
+  active_path="$(waybar_active_path)"
+  if [[ -n "$active_path" && "$active_path" == "$old_path" ]]; then
+    was_active="true"
+  fi
+
+  create_backup "$old_path"
+  mv -- "$old_path" "$new_path"
+  if [[ -f "${old_path}.bak" ]]; then
+    mv -- "${old_path}.bak" "${new_path}.bak"
+  fi
+
+  if [[ "$was_active" == "true" ]]; then
+    ln -sfn "$new_path" "$WAYBAR_DIR/config"
+    restart_waybar
+  fi
+
+  printf '{"renamed": true, "name": "%s", "old": "%s", "path": "%s", "was_active": %s}\n' \
+    "$new_name" "$old_name" "$new_path" "$was_active"
+}
+
+delete_waybar_config() {
+  local name="${1:-}"
+
+  if ! waybar_name_is_safe "$name"; then
+    printf '{"deleted": false, "error": "No layout name given"}\n'
+    return 1
+  fi
+
+  local path="$WAYBAR_CONFIGS/$name"
+  if [[ ! -f "$path" ]]; then
+    printf '{"deleted": false, "error": "Config file not found: %s"}\n' "$name"
+    return 1
+  fi
+
+  if [[ "$(waybar_layout_count)" -le 1 ]]; then
+    printf '{"deleted": false, "error": "Cannot delete the last layout"}\n'
+    return 1
+  fi
+
+  local active_path was_active="false"
+  active_path="$(waybar_active_path)"
+  if [[ -n "$active_path" && "$active_path" == "$path" ]]; then
+    was_active="true"
+  fi
+
+  create_backup "$path"
+  rm -f -- "$path" "${path}.bak"
+
+  # Point `config` at a layout that still exists. Checked after the removal, so
+  # it also covers a symlink that was already dangling before this ran.
+  local fallback=""
+  local link_target
+  link_target="$(waybar_active_path)"
+  if [[ -z "$link_target" || ! -f "$link_target" ]]; then
+    fallback="$(waybar_fallback_name)"
+    if [[ -n "$fallback" ]]; then
+      ln -sfn "$WAYBAR_CONFIGS/$fallback" "$WAYBAR_DIR/config"
+      if [[ "$was_active" == "true" ]]; then
+        restart_waybar
+      fi
+    fi
+  fi
+
+  printf '{"deleted": true, "name": "%s", "was_active": %s, "fallback": "%s"}\n' \
+    "$name" "$was_active" "$fallback"
+}
+
 find_waybar_module_source() {
   local module_name="${1:-}"
   if [[ -z "$module_name" ]]; then
@@ -1174,8 +1473,11 @@ _install_rendered() {
   local tmpdir
   tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/kooldots-apply.XXXXXX")"
 
-  local manifest=""
-  if ! manifest=$(python3 - "$rendered" "$tmpdir" << 'PYEOF'
+  # The engine explains a rejection on stderr (an invalid variable name, a
+  # duplicate, a read-only key). Kept in a file so it reaches the GUI as the
+  # error instead of leaving it with a generic message.
+  local manifest="" render_err=""
+  if ! manifest=$(python3 - "$rendered" "$tmpdir" 2>"$tmpdir/render.err" << 'PYEOF'
 import json, os, sys
 
 try:
@@ -1202,8 +1504,9 @@ for entry in data.get("files", []):
 print("\n".join(lines))
 PYEOF
   ); then
+    render_err="$(cat "$tmpdir/render.err" 2>/dev/null || true)"
     rm -rf "$tmpdir"
-    json_error "${manifest:-engine failed to render the requested changes}"
+    json_error "${render_err:-${manifest:-engine failed to render the requested changes}}"
     return 1
   fi
 
@@ -1276,6 +1579,24 @@ apply_startup() {
   _install_rendered "$rendered"
 }
 
+# Environment variables: the shipped values live in lua/env.lua, and this writes
+# the user's own entries into the managed block of UserConfigs/user_env.lua. A
+# disabled entry is its statement commented out, which is what WaybarFont.sh and
+# copy.sh already write when they clear an override.
+env_list() {
+  run_engine_py env-list
+}
+
+apply_env() {
+  local payload="${1:-[]}"
+  local rendered
+  if ! rendered=$(run_engine_py env-render "$payload"); then
+    json_error "settings engine failed"
+    return 1
+  fi
+  _install_rendered "$rendered"
+}
+
 list_monitors() {
   run_engine_py monitors
 }
@@ -1326,6 +1647,12 @@ main() {
     apply-rule)
       apply_window_rule "$@"
       ;;
+    apply-layer-rule)
+      apply_layer_rule "$@"
+      ;;
+    delete-layer-rule)
+      delete_layer_rule "${1:-}"
+      ;;
     list-startup)
       list_startup
       ;;
@@ -1340,6 +1667,12 @@ main() {
       ;;
     apply-startup)
       apply_startup "${1:-[]}"
+      ;;
+    env-list)
+      env_list
+      ;;
+    apply-env|env-render)
+      apply_env "${1:-[]}"
       ;;
     list-monitors)
       list_monitors
@@ -1368,6 +1701,12 @@ main() {
     save-waybar|save-waybar-layout)
       save_waybar_layout "$@"
       ;;
+    rename-waybar|rename-waybar-config)
+      rename_waybar_config "${1:-}" "${2:-}"
+      ;;
+    delete-waybar|delete-waybar-config)
+      delete_waybar_config "${1:-}"
+      ;;
     validate-waybar|validate-waybar-syntax)
       validate_waybar_syntax "${1:-}"
       ;;
@@ -1390,7 +1729,7 @@ main() {
       reload_hyprland
       ;;
     *)
-      echo "Usage: $(basename "$0") <info|list-keybinds|validate-keybinds|apply-keybind|list-rules|apply-rule|list-startup|get-toggles|set-toggle|list-waybar|get-waybar|clone-waybar|save-waybar|validate-waybar|find-module|revert|copy-error|validate|reload|edit-file>" >&2
+      echo "Usage: $(basename "$0") <info|list-keybinds|validate-keybinds|apply-keybind|list-rules|apply-rule|apply-layer-rule|delete-layer-rule|list-startup|get-settings|apply-settings|reset-setting|apply-startup|env-list|apply-env|list-monitors|get-toggles|set-toggle|list-waybar|get-waybar|clone-waybar|save-waybar|rename-waybar|delete-waybar|validate-waybar|find-module|revert|copy-error|validate|reload|edit-file>" >&2
       exit 1
       ;;
   esac

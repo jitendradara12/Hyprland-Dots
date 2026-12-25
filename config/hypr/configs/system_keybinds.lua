@@ -453,6 +453,12 @@ bind(
   ),
   { description = "app launcher" }
 )
+bind(
+  "SUPER SHIFT",
+  "D",
+  exec_cmd("$HOME/.config/hypr/scripts/HyprLauncher.sh"),
+  { description = "Hyprlauncher app launcher" }
+)
 bind("SUPER", "B", exec_cmd('xdg-open "https://"'), { description = "open default browser" })
 bind("SUPER", "A", exec_cmd("$HOME/.config/hypr/scripts/OverviewToggle.sh"), { description = "desktop overview" })
 bind("SUPER CTRL", "A", exec_cmd("pkill rofi || true && ags -t 'overview'"), { description = "Ags overview" })
@@ -614,6 +620,12 @@ bind(
   "N",
   exec_cmd("$HOME/.config/hypr/scripts/Hyprsunset.sh toggle"),
   { description = "Toggle Hyprsunset - night light" }
+)
+bind(
+  "SUPER ALT",
+  "T",
+  exec_cmd("$HOME/.config/hypr/scripts/AutoRotateToggle.sh toggle"),
+  { description = "toggle screen auto-rotation" }
 )
 bind("SUPER SHIFT", "M", exec_cmd("$HOME/.config/hypr/UserScripts/RofiBeats.sh"), { description = "online music" })
 -- The Quickshell carousel where it can run, the rofi menu where it cannot.

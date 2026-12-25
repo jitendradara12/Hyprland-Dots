@@ -44,7 +44,7 @@ Item {
             "title": "Quick Toggles Switchboard",
             "file": "Kool Quick Settings & Environmental Toggles",
             "summary": "Fast toggles for desktop utilities and visual modes.",
-            "description": "Switch between configuration presets without opening text files:\n\n• Waybar Weather Units: Toggle Celsius (°C) and Fahrenheit (°F).\n• Waybar Clock: Switch between 12-hour and 24-hour time.\n• Game Mode: Instantly disable blur, rounding, and animations to maximize FPS.\n• Window Wobble: Toggle live window transformation physics.\n• Rainbow Borders: Cycle border styles (Off, Original, Wallust, Gradient Flow)."
+            "description": "Switch between configuration presets without opening text files:\n\n• Waybar Weather Units: Toggle Celsius (°C) and Fahrenheit (°F).\n• Waybar Clock: Switch between 12-hour and 24-hour time.\n• Game Mode: Instantly disable blur, rounding, and animations to maximize FPS.\n• Window Wobble: Toggle live window transformation physics.\n• Screen Auto-Rotation: Freeze or resume rotation on convertibles (Yoga); hidden until it is enabled.\n• Rainbow Borders: Cycle border styles (Off, Original, Wallust, Gradient Flow).\n• Hyprland Update Banner: Hide or show the new-version banner.\n• Hyprland Support Request: Hide or show the request for support."
         },
         "monitors": {
             "title": "Monitors & Display Profiles",
@@ -116,6 +116,12 @@ Item {
             "file": "~/.config/hypr/UserConfigs/user_defaults.lua",
             "summary": "Default terminal, editors and file manager used by $term, $edit, $visual and $files.",
             "description": "These values are read by keybinds, rofi menus and Quick Settings. Edits are written to user_defaults.lua, which is sourced by lua/user_defaults.lua after its own defaults."
+        },
+        "env": {
+            "title": "Environment",
+            "file": "~/.config/hypr/UserConfigs/user_env.lua",
+            "summary": "Session environment variables, shipped values merged with your own.",
+            "description": "Every variable in effect is listed, not just the ones you changed.\n\n• Shipped values come from ~/.config/hypr/lua/env.lua and are tagged 'system'. The shipped file sets them on every start, so they have no switch: edit a value to take it over, and it is written to your file.\n• A line in user_env.lua is tagged 'user'. Its switch comments the line out, so the shipped value applies again; ↺ does the same and drops the entry.\n• Add Variable writes a new hl.env(\"NAME\", \"value\") line, and 🗑 removes one.\n• Apply writes your entries into a managed block at the end of user_env.lua, validates it, backs the file up and reloads Hyprland. The rest of the file, examples included, is left as it is.\n• Deleting the managed block by hand returns every variable to its shipped value.\n• DOTS_VERSION is read-only, and a value built from an expression such as KITTY_CONFIG_DIRECTORY is shown as it is written.\n• Most applications read these at launch, so log out and back in for a change to reach everything already running."
         }
     })
 

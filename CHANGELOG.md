@@ -6,6 +6,20 @@ Short log of user-facing changes. Full detail: [docs/Detailed.Changelog.md](docs
 
 ## Fixed:
 
+- Qt apps use Kvantum via qt6ct; QML apps like kdenlive no longer crash — `env.lua`, `lib_detect.sh`
+
+- `copy.sh` keeps the current wallpaper and per-monitor links after an update — `copy.sh`
+- Default Applications dedupes Search Engine and widens string fields — `KoolSettingsEngine.py`, `SettingRow.qml`
+- Default Applications shows the active editor, not `nano` — `KoolSettingsEngine.py`, `user_defaults.lua`
+- Default Applications reads editor values from env files — `KoolSettingsEngine.py`, `user_defaults.lua`
+- Installer saves the chosen editor into `user_defaults.lua` — `lib_apps.sh`
+- Default Applications reads editor env values and saves typed edits — `KoolSettingsEngine.py`, `SettingRow.qml`
+- Default Applications in Control Center shows saved app values — `KoolSettingsEngine.py`
+- The sensor-proxy fallback reports a missing `stdbuf` instead of crashing — `AutoRotate.py`
+
+- Test suites no longer hardcode `/bin/true` or `/usr/bin` — `test-monitor-watcher.sh`, `test-qs-network.sh`
+- Butterpal extraction failures now notify and log details before fallback — `WallustSwww.sh`, `WallustConfig.sh`
+
 - The clipmanager test suite no longer hangs on inherited terminal stdin — tests/test-clipmanager-keybinds.sh
 - The laptop panel follows the lid while the screen is locked — `UserConfigs/user_laptops.lua`
   - PR: [#176](https://github.com/LinuxBeginnings/Hyprland-Dots/pull/176)
@@ -133,13 +147,32 @@ Short log of user-facing changes. Full detail: [docs/Detailed.Changelog.md](docs
 
 - The container log viewer opened behind the network panel
 
+- Deleting the active Waybar layout no longer reports a missing file — `KoolSettingsEngine.sh`, `Backend.qml`
+
 ## Added:
 
+- Control Center Window Rules supports layer rules — `KoolSettingsEngine.sh`, `WindowRulesView.qml`
+- Control Center Settings lists and edits environment variables — `KoolSettingsEngine.py`, `EnvEditor.qml`
+- Waybar workspace icons show Luciole as a file manager — `ModulesWorkspaces`
+- Luciole opens as a centered floating window at 80% size — `lua/window_rules.lua`
+- Luciole file manager follows the Wallust palette live — `colors-luciole.toml`, `copy.sh`
+- Hyprlauncher menu follows Wallust with rounded corners, icons and terminal commands — `HyprLauncher.sh`
+- Hyprlauncher uses a larger font, sorts by most used and opens on `SUPER SHIFT D` — `hyprlauncher.conf`
+- Control Center toggles hide the Hyprland update and support banners — `KoolSettingsEngine.py`, `TogglesView.qml`
+- Optional screen auto-rotation for convertibles and tablets — `AutoRotate.py`, `autorotate.service`, `copy.sh`
+- Auto-rotation toggles from Waybar and `SUPER ALT T` — `AutoRotateToggle.sh`
+- Control Center toggles screen auto-rotation — `KoolSettingsEngine.sh`, `TogglesView.qml`
+- Auto-rotation diagnostics gather hardware, state and logs into one file — `AutoRotate-diags.sh`
+- Diagnostics can record a sensor sample per orientation — `AutoRotate-diags.sh`
+- Both user guides gain a "When something goes wrong" table — `KoolDots-UserGuide.md`, `KoolDots-UserGuide.es.md`
+- Opt-in fix for the fullscreen video delay — `Toggle-FullScreen-delay.sh`, `HOWTO-fix-fullscreen-delay.md`
+- `patches/95-fullscreen-delay-block.sh` gives old installs the delay block
 - `CTRL SHIFT W` opens the legacy wallpaper menu — `system_keybinds.lua`
 - Wallust generates btop colors matching the active wallpaper palette — `templates/colors-btop.theme`, `wallust.toml`
   - PR: [#177](https://github.com/LinuxBeginnings/Hyprland-Dots/pull/177)
   - Thanks @tak0dan
 - Waybar modules can be dragged to reorder them — `ModuleRow.qml`, `tests/test-waybar-drag-reorder.sh`
+- The Waybar editor can rename and delete layouts — `WaybarView.qml`, `KoolSettingsEngine.sh`
 - Phase 2 Waybar visual layout arranger and module editor in Control Center
 - Option to edit focused UserConfigs file in default editor from Control Center — `LaunchTerminal.sh`
 - KoolDots Control Center native Quickshell GUI settings application — `KoolControlCenter.sh`
