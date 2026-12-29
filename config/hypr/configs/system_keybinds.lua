@@ -461,7 +461,6 @@ bind(
 )
 bind("SUPER", "B", exec_cmd('xdg-open "https://"'), { description = "open default browser" })
 bind("SUPER", "A", exec_cmd("$HOME/.config/hypr/scripts/OverviewToggle.sh"), { description = "desktop overview" })
-bind("SUPER CTRL", "A", exec_cmd("pkill rofi || true && ags -t 'overview'"), { description = "Ags overview" })
 bind(
   "SUPER",
   "Return",
@@ -691,7 +690,7 @@ bind(
   exec_cmd("$HOME/.config/hypr/scripts/Tak0-Per-Window-Switch.sh"),
   { description = "switch keyboard layout per-window", locked = true }
 )
-bind("SUPER ALT", "C", exec_cmd("qalculate-gtk"), { description = "calculator (Qalculate!)" })
+bind("SUPER ALT", "C", exec_cmd("$HOME/.config/hypr/scripts/QsCalculator.sh toggle"), { description = "calculator (Quickshell)" })
 bind(
   "SUPER CTRL",
   "F9",
@@ -927,9 +926,6 @@ bind(
   { description = "cycle keyboard brightness", locked = true }
 )
 bind("", "xf86TouchpadToggle", exec_cmd("$HOME/.config/hypr/scripts/TouchPad.sh"), { description = "disable touchpad" })
-bind("", "xf86Launch1", exec_cmd("rog-control-center"), { description = "ASUS Armory crate button" })
-bind("", "xf86Launch3", exec_cmd("asusctl led-mode -n"), { description = "FN+F4 Switch keyboard RGB profile" })
-bind("", "xf86Launch4", exec_cmd("asusctl profile -n"), { description = "FN+F5 change of fan profiles" })
 bind("SUPER", "Print", exec_cmd("$HOME/.config/hypr/scripts/ScreenShot.sh --now"), { description = "screenshot now" })
 bind(
   "SUPER SHIFT",
