@@ -181,6 +181,17 @@ apply_window_rule({
 })
 
 apply_window_rule({
+  name = "ardia-pip",
+  match = {
+    class = "^(ardia-pip-.*)$",
+  },
+  float = true,
+  workspace = 1,
+  size = "640 359",
+  move = "(monitor_w-window_w) 0",
+})
+
+apply_window_rule({
   name = "workspace-zen",
   match = {
     class = "^(zen-alpha|zen|app.zen_browser.zen)$",
